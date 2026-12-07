@@ -10,7 +10,12 @@ The project is built with Spec-Driven Development. Your role is senior backend e
 
 This file evolves with the project. Update it as each step is approved.
 
-**Current status:** Phase 1. Steps 1.1 and 1.2 are closed. Next: step 1.3, which needs approval to start.
+**Current status:** Phase 1. Steps 1.1 to 1.3 are closed. Next: step 1.4, which needs approval to start.
+
+Pending:
+- ADR 0003 practical verification, in step 1.4.
+- ADR 0007 final design, after Q1.
+- Q1–Q3, resolved in the Clarify step of the features they affect.
 
 ## Documents
 
@@ -21,7 +26,8 @@ Consult each document only when it is relevant to the current task; do not load 
 | `docs/challenge.md` | Original challenge statement: the source of truth | **Never edit.** Flag inconsistencies in `docs/assumptions.md`. |
 | `docs/requirements.md` | Requirements (FR, NFR), edge cases and acceptance criteria (`AC-*`) | Keep it in sync with approved decisions. |
 | `docs/assumptions.md` | Decisions (`D#`), assumptions (`A#`), inconsistencies (`I#`, `DB#`) and open questions (`Q#`), each with a status | Only `Approved` entries may be used in specs or code. |
-| `docs/domain/invariants.md` | Financial invariants (`INV-*`) and concurrency and failure scenarios (`CS-*`) | States guarantees only; mechanisms belong to step 1.3 and the plans. |
+| `docs/domain/invariants.md` | Financial invariants (`INV-*`) and concurrency and failure scenarios (`CS-*`) | States guarantees only; mechanisms belong to the ADRs and the plans. |
+| `docs/architecture.md` | Layers, source layout, flows and cross-cutting concerns; summarizes the ADRs | Keep it in sync with the ADRs. |
 | `docs/specs/<feature>/spec.md` | Feature specification, including its Clarify outcomes | Created in the Specify step. |
 | `docs/specs/<feature>/plan.md` | Technical plan, with the task breakdown inside it (no separate `tasks.md`) | Created in the Plan step. |
 | `docs/adr/NNNN-<title>.md` | Relevant architectural decisions and significant schema changes, with alternatives and trade-offs | Not required for every migration. |
@@ -36,8 +42,10 @@ Business rules, formulas and their rationale live in `docs/assumptions.md`. In s
 **Phase 1, Foundation:**
 - 1.1 Functional analysis: `docs/requirements.md`, `docs/assumptions.md`.
 - 1.2 Financial invariants: `docs/domain/invariants.md`.
-- 1.3 Architecture and database design: source folder layout, evaluation of the `DB#` observations, ADRs.
-- 1.4 Scaffolding: project setup, `.gitattributes` normalizing line endings to LF, initial `README.md`.
+- 1.3 Architecture and database design: `docs/architecture.md`, `docs/adr/`.
+- 1.4 Scaffolding:
+  - project setup, `.gitattributes` normalizing line endings to LF, initial `README.md`;
+  - the ADR 0003 verification checklist.
 
 **Phase 2, iterate per feature:** Specify → Clarify → Plan → Implement → Verify → Commit.
 
@@ -70,22 +78,35 @@ Pragmatic hexagonal architecture, combining functional programming with selectiv
 | Infrastructure | Classes (repositories, output adapters) | Implement the ports with Drizzle/PostgreSQL. |
 | Input adapters | Functions (routes, controllers, middlewares) | HTTP mapping and zod validation. Call the use cases. |
 
-- Dependencies point inward: the domain and the application never depend on Express, Drizzle, `pg` or zod.
+- **Source layout (ADR 0001):**
+  - `src/domain`
+  - `src/application` (`use-cases/`, `ports/`)
+  - `src/infrastructure` (output adapters)
+  - `src/http` (input adapters)
+  - `src/composition-root.ts`
+  - `test/{unit,integration,functional,support}`
+
+  The details are in `docs/architecture.md`.
+- Dependencies point inward: the domain and the application never depend on Express, Drizzle, `pg` or zod. An ESLint import rule enforces it.
 - Dependency injection is manual, wired in a single composition root. Do not add a DI container.
 - Apply SOLID where it adds value; do not force patterns.
-- The source folder layout is defined in step 1.3. Record it here once approved.
+- **Financial writes** (order submission, cancellation) go only through `TransactionRunner.runForUser`. It locks the user first, and every read, validation and write shares that transaction (ADR 0005). `TransactionRunner` is an application port; its Drizzle implementation lives in infrastructure.
+- **Portfolio reads** run all their queries in one `REPEATABLE READ READ ONLY` transaction (ADR 0005).
+- **Account state** is always derived from `orders` in the domain. No materialized balances, positions or reservations (ADR 0004).
+- **Money:** never use `number` for money. Use the `domain/shared` types (`bigint` cents and exact fractions) and round only in presenters (ADR 0002).
 
 ## Stack
 
-- Node.js 24 LTS, TypeScript in `strict` mode, Express, npm.
-- PostgreSQL 17 through `pg` and Drizzle ORM. Migrations with Drizzle Kit.
-- zod for input validation.
+- Node.js 24 LTS, TypeScript in `strict` mode (ESM, `NodeNext`), Express 5, npm.
+- `tsx` for development, `tsc` for type checking and the build, and Node running the compiled JavaScript in production.
+- PostgreSQL 17 through `pg` and Drizzle ORM. Migrations with Drizzle Kit, pinned to the latest stable 0.31.x; not the 1.0 release candidates (ADR 0003).
+- zod for input validation. `pino` for logging (ADR 0008). Errors use RFC 9457 Problem Details.
 - Tests:
   - Vitest as the test runner.
   - Supertest for functional API tests.
   - Testcontainers for tests that need PostgreSQL. The required functional test of order submission runs against a real database.
 - ESLint and Prettier. Docker and Docker Compose for the local environment.
-- Money and percentages use exact decimal arithmetic; round only when building responses (`D16`).
+- Pin every dependency to an exact version, commit `package-lock.json`, and install with `npm ci` in Docker and continuous integration.
 
 ## Commands
 
@@ -106,3 +127,7 @@ None yet. Add install, run, database, migration, lint, test and single-test comm
 
 - The base schema declares camelCase columns without quotes, so PostgreSQL stores them in lowercase (`instrumentid`, `previousclose`; see `DB6`). Map them explicitly.
 - `marketdata` has a `date` column, not the `datetime` the statement mentions (`I1`).
+- `NUMERIC(10, 2)` silently rounds excess decimals: validate values before persisting them (ADR 0006, Q3).
+- Never insert explicit ids in fixtures, or the `SERIAL` sequences drift. Truncate with `RESTART IDENTITY` (ADR 0006).
+- Order history is read in the order `datetime ASC, id ASC` (`D35`).
+- Never log bodies, financial data or personal data (ADR 0008).
