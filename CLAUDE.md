@@ -10,7 +10,7 @@ The project is built with Spec-Driven Development. Your role is senior backend e
 
 This file evolves with the project. Update it as each step is approved.
 
-**Current status:** Phase 1, closing step 1.1.
+**Current status:** Phase 1. Steps 1.1 and 1.2 are closed. Next: step 1.3, which needs approval to start.
 
 ## Documents
 
@@ -21,6 +21,7 @@ Consult each document only when it is relevant to the current task; do not load 
 | `docs/challenge.md` | Original challenge statement: the source of truth | **Never edit.** Flag inconsistencies in `docs/assumptions.md`. |
 | `docs/requirements.md` | Requirements (FR, NFR), edge cases and acceptance criteria (`AC-*`) | Keep it in sync with approved decisions. |
 | `docs/assumptions.md` | Decisions (`D#`), assumptions (`A#`), inconsistencies (`I#`, `DB#`) and open questions (`Q#`), each with a status | Only `Approved` entries may be used in specs or code. |
+| `docs/domain/invariants.md` | Financial invariants (`INV-*`) and concurrency and failure scenarios (`CS-*`) | States guarantees only; mechanisms belong to step 1.3 and the plans. |
 | `docs/specs/<feature>/spec.md` | Feature specification, including its Clarify outcomes | Created in the Specify step. |
 | `docs/specs/<feature>/plan.md` | Technical plan, with the task breakdown inside it (no separate `tasks.md`) | Created in the Plan step. |
 | `docs/adr/NNNN-<title>.md` | Relevant architectural decisions and significant schema changes, with alternatives and trade-offs | Not required for every migration. |
@@ -34,7 +35,7 @@ Business rules, formulas and their rationale live in `docs/assumptions.md`. In s
 
 **Phase 1, Foundation:**
 - 1.1 Functional analysis: `docs/requirements.md`, `docs/assumptions.md`.
-- 1.2 Financial invariants.
+- 1.2 Financial invariants: `docs/domain/invariants.md`.
 - 1.3 Architecture and database design: source folder layout, evaluation of the `DB#` observations, ADRs.
 - 1.4 Scaffolding: project setup, `.gitattributes` normalizing line endings to LF, initial `README.md`.
 
