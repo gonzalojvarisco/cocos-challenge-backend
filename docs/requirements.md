@@ -41,6 +41,8 @@ Pending items are marked as such and must be approved before they are specified.
 | Average cost | Weighted average cost of the current position `[D2]`. |
 | Position | An instrument whose holding is > 0 `[D5]`. |
 | Execution price | Latest price for MARKET orders; the limit price for LIMIT orders `[C][D7]`. |
+| Financial inconsistency | Available cash < 0, or available shares < 0 for any instrument. It only arises from historical data `[D31]`. |
+| Submission identity | What recognizes a retry of the same order submission. It is independent of the order's content `[D32]`. How it is supplied is open (Q1). |
 
 ## 3. Functional requirements
 
@@ -56,6 +58,7 @@ Pending items are marked as such and must be approved before they are specified.
 | FR-1.6 | Total account value = cash balance + Σ market value of listed positions that have a latest price. Reserved cash is not subtracted. | `[D4]` |
 | FR-1.7 | A listed position without a latest price shows unknown market value and return, is excluded from the total account value, and the response states that the valuation is partial. | `[D6]` |
 | FR-1.8 | A request for an unknown user is refused as not found. | `[D8]` |
+| FR-1.9 | When the user is in financial inconsistency, the response states it. This indicator is separate from the partial-valuation one. The exact contract is defined in the feature spec. | `[D31]` |
 
 ### FR-2 Asset search
 
@@ -105,14 +108,15 @@ Whether cancellation must check the order's owner is open (Q2).
 
 | Id | Requirement | Origin |
 |---|---|---|
-| NFR-1 | **Atomicity.** An order and all of its financial effects are recorded completely or not at all. | `[D18]` |
-| NFR-2 | **Financial consistency.** No new operation may leave a user's available cash or available shares below zero, including under concurrent requests. | `[D13][D19]` |
-| NFR-3 | **Idempotency.** Retries of the same order submission produce at most one order. How a retry is identified is open (Q1). | `[D17]` |
-| NFR-4 | **Exact arithmetic.** Monetary and percentage calculations use exact decimal arithmetic. Values are rounded to 2 decimals only in responses, as JSON numbers. | `[D16]` |
+| NFR-1 | **Atomicity.** An operation (order submission or cancellation) and all of its financial effects are recorded completely or not at all. On failure, the previous state is kept. | `[D18]` |
+| NFR-2 | **Financial consistency.** No new operation may leave below zero an available cash or available shares balance that it reduces, including under concurrent requests. | `[D13][D19][D30]` |
+| NFR-3 | **Idempotency.** Retries with the same submission identity produce at most one order. Submissions with different identities are independent, even with identical content. How the identity is supplied is open (Q1). | `[D17][D32]` |
+| NFR-4 | **Exact arithmetic.** Monetary and percentage calculations are exact. Every value is rounded once, HALF_UP, to 2 decimals, only in responses, as a JSON number. | `[D16][D27][D28]` |
 | NFR-5 | **Prices in ARS.** All prices and amounts are expressed in ARS. | `[C]` |
 | NFR-6 | **Tests.** At least one functional test covers order submission against a real PostgreSQL database. Every implemented feature includes its tests. | `[C]` + project rule |
 | NFR-7 | **Documentation.** Assumptions and design decisions are documented. Every database change is justified in the documentation; relevant architectural decisions and significant schema changes are recorded in an ADR. | `[C]` |
 | NFR-8 | **Baseline preserved.** `database/database.sql` is not modified. Schema changes are made through migrations. | Project rule |
+| NFR-9 | **Financial invariants.** The system upholds the invariants and passes the scenarios defined in [domain/invariants.md](domain/invariants.md). | `[D20]`–`[D32]` |
 
 ## 5. Technical constraints
 
@@ -136,7 +140,9 @@ Whether cancellation must check the order's owner is open (Q2).
 | Partial sale | Quantity decreases; the average cost is unchanged | D2 |
 | User with no orders | Zero cash, no positions, total value 0 | FR-1 |
 | Position without a latest price | Unknown value and return; partial valuation | FR-1.7 |
-| Existing data with a holding ≤ 0 | Not listed; any SELL of it is `REJECTED` | FR-1.5, FR-3.5 |
+| Existing data with a holding ≤ 0 | Not listed. A SELL of it is `REJECTED`. A BUY of it is allowed if the cash is available. A negative holding sets the financial-inconsistency indicator. | FR-1.5, FR-1.9, FR-3.5, D30 |
+| Existing reservations exceed the balance or holding they reserve | The financial-inconsistency indicator is set. Operations that reduce that balance are refused; a cancellation is allowed. | FR-1.9, D30 |
+| Identical orders with different submission identities | Processed independently | NFR-3 |
 | Cancelling an already cancelled, filled or rejected order | Refused; unchanged | FR-4.2 |
 | Concurrent orders that fit individually but not together | The combined result never makes available cash or shares negative | NFR-2 |
 | The same submission retried | At most one order exists | NFR-3 |
@@ -172,6 +178,7 @@ All criteria are verified with test data created by the tests themselves. None d
 - **AC-PF-09** — Given a position whose instrument has no latest price, its market value and return are unknown, the total value excludes it, and the response states that the valuation is partial.
 - **AC-PF-10** — Given amounts whose binary floating-point sum is inexact (for example 0.10 + 0.20), the response shows the exact decimal result (0.30).
 - **AC-PF-11** — Given an unknown user, the request is refused as not found.
+- **AC-PF-12** — Given historical data with a negative cash balance, a negative holding or reservations that exceed their balance, the response sets the financial-inconsistency indicator. The partial-valuation indicator is set only if a listed position has no price.
 
 ### Asset search
 
@@ -207,5 +214,7 @@ All criteria are verified with test data created by the tests themselves. None d
 
 - **AC-NF-01** — Given available cash for exactly one of several identical BUYs submitted concurrently, exactly one is accepted and the others are `REJECTED`. Available cash never goes below zero.
 - **AC-NF-02** — The same scenario with concurrent SELLs never makes available shares negative.
-- **AC-NF-03** — Retrying the same submission results in exactly one persisted order.
+- **AC-NF-03** — Retrying a submission with the same submission identity results in exactly one persisted order.
 - **AC-NF-04** — If a failure occurs while an order is being recorded, neither the order nor any of its effects is persisted.
+- **AC-NF-05** — Given historical data with a negative holding and enough available cash, a BUY of that instrument is accepted, while a SELL of it is `REJECTED`.
+- **AC-NF-06** — Every concurrency and failure scenario (`CS-*`) in [domain/invariants.md](domain/invariants.md) passes.
