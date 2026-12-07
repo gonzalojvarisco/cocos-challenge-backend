@@ -1,0 +1,107 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project
+
+Node.js REST API for the Cocos backend challenge: portfolio, asset search, order submission and cancellation.
+
+The project is built with Spec-Driven Development. Your role is senior backend engineer and engineering assistant, not an autonomous code generator.
+
+This file evolves with the project. Update it as each step is approved.
+
+**Current status:** Phase 1, closing step 1.1.
+
+## Documents
+
+Consult each document only when it is relevant to the current task; do not load documentation you do not need. Do not duplicate their content.
+
+| Document | Role | Rule |
+|---|---|---|
+| `docs/challenge.md` | Original challenge statement: the source of truth | **Never edit.** Flag inconsistencies in `docs/assumptions.md`. |
+| `docs/requirements.md` | Requirements (FR, NFR), edge cases and acceptance criteria (`AC-*`) | Keep it in sync with approved decisions. |
+| `docs/assumptions.md` | Decisions (`D#`), assumptions (`A#`), inconsistencies (`I#`, `DB#`) and open questions (`Q#`), each with a status | Only `Approved` entries may be used in specs or code. |
+| `docs/specs/<feature>/spec.md` | Feature specification, including its Clarify outcomes | Created in the Specify step. |
+| `docs/specs/<feature>/plan.md` | Technical plan, with the task breakdown inside it (no separate `tasks.md`) | Created in the Plan step. |
+| `docs/adr/NNNN-<title>.md` | Relevant architectural decisions and significant schema changes, with alternatives and trade-offs | Not required for every migration. |
+| `database/database.sql` | Original schema and seed: the baseline | **Never modify, overwrite or delete.** |
+| `database/migrations/` | Schema changes, managed with Drizzle Kit | Never edit an applied migration; add a new one. |
+| `README.md` | Setup, usage and delivery notes | Initial version in step 1.4; completed in Phase 3. |
+
+Business rules, formulas and their rationale live in `docs/assumptions.md`. In specs and plans, reference them by id (for example `D3`) instead of restating them.
+
+## Workflow
+
+**Phase 1, Foundation:**
+- 1.1 Functional analysis: `docs/requirements.md`, `docs/assumptions.md`.
+- 1.2 Financial invariants.
+- 1.3 Architecture and database design: source folder layout, evaluation of the `DB#` observations, ADRs.
+- 1.4 Scaffolding: project setup, `.gitattributes` normalizing line endings to LF, initial `README.md`.
+
+**Phase 2, iterate per feature:** Specify → Clarify → Plan → Implement → Verify → Commit.
+
+**Phase 3, Hardening & Delivery.**
+
+Gates (mandatory):
+- No implementation before the feature's spec and plan are approved.
+- No moving to the next step or phase, and no commit, without explicit approval.
+- Resolve the open questions (`Q#`) that affect a feature in its Clarify step, before planning it.
+
+## Agent rules
+
+- Keep explicit requirements, assumptions and recommendations separate. Never invent business rules or treat a recommendation as decided. Record anything new as `Pending` in `docs/assumptions.md` and ask.
+- For important decisions, present alternatives with trade-offs and a recommendation.
+- Prioritize simplicity, correctness, security and maintainability. Avoid over-engineering and speculative abstractions.
+- A new dependency outside the agreed stack requires justification and approval.
+- **Do not assume values, identifiers or behaviors from the seed data in `database/database.sql`.** It is a basic baseline meant to be improved. Tests create their own data.
+- Document each seed or schema inconsistency as a `DB#` entry and evaluate it individually. Do not assume every one needs a migration.
+- Every implementation includes its tests. A change in behavior updates the affected docs in the same change.
+
+## Architecture
+
+Pragmatic hexagonal architecture, combining functional programming with selective object orientation.
+
+| Layer | Form | Responsibility |
+|---|---|---|
+| Domain | Classes for entities with behavior and invariants; pure functions for business rules and calculations | Business logic. No framework or persistence imports. |
+| Application | Use-case classes | Orchestrate the domain through ports. |
+| Ports | TypeScript interfaces | Contracts the application depends on. |
+| Infrastructure | Classes (repositories, output adapters) | Implement the ports with Drizzle/PostgreSQL. |
+| Input adapters | Functions (routes, controllers, middlewares) | HTTP mapping and zod validation. Call the use cases. |
+
+- Dependencies point inward: the domain and the application never depend on Express, Drizzle, `pg` or zod.
+- Dependency injection is manual, wired in a single composition root. Do not add a DI container.
+- Apply SOLID where it adds value; do not force patterns.
+- The source folder layout is defined in step 1.3. Record it here once approved.
+
+## Stack
+
+- Node.js 24 LTS, TypeScript in `strict` mode, Express, npm.
+- PostgreSQL 17 through `pg` and Drizzle ORM. Migrations with Drizzle Kit.
+- zod for input validation.
+- Tests:
+  - Vitest as the test runner.
+  - Supertest for functional API tests.
+  - Testcontainers for tests that need PostgreSQL. The required functional test of order submission runs against a real database.
+- ESLint and Prettier. Docker and Docker Compose for the local environment.
+- Money and percentages use exact decimal arithmetic; round only when building responses (`D16`).
+
+## Commands
+
+None yet. Add install, run, database, migration, lint, test and single-test commands here when step 1.4 creates them.
+
+## Conventions
+
+- **Language:** code, documentation and commit messages in English.
+- **Naming:**
+  - `kebab-case` for files and directories.
+  - `camelCase` for variables and functions.
+  - `PascalCase` for classes, interfaces and types.
+  - `UPPER_SNAKE_CASE` for global constants.
+- **Commits:** Conventional Commits, made directly on `main`. Commits are small, atomic and descriptive, so that the history shows how the project was built. Commit only after approval.
+- **Traceability:** reference the acceptance criteria ids (`AC-*`) in test names. Reference decision ids (`D#`, `A#`) in code only when it adds clarity.
+
+## Database gotchas
+
+- The base schema declares camelCase columns without quotes, so PostgreSQL stores them in lowercase (`instrumentid`, `previousclose`; see `DB6`). Map them explicitly.
+- `marketdata` has a `date` column, not the `datetime` the statement mentions (`I1`).
