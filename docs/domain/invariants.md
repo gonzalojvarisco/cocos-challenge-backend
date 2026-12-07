@@ -66,7 +66,7 @@ Each invariant is checked at one of these test levels:
 
 | Id | Invariant | Category | Refs | Verification |
 |---|---|---|---|---|
-| INV-P1 | The portfolio is determined only by the user's orders and the latest prices: the same inputs give the same portfolio. | Decision | A6 | Unit |
+| INV-P1 | The portfolio is determined only by the user's orders and the latest prices: the same inputs give the same portfolio. | Decision | A6, D35 | Unit |
 | INV-P2 | **Conditional:** if precomputed values are stored, they always equal the values derived from `orders`. | Protection | D22 | Functional (reconciliation) |
 | INV-P3 | Once an operation is confirmed, the next portfolio read reflects it. | Protection | C, D23 | Functional |
 | INV-P4 | A portfolio read reflects each operation entirely or not at all. | Protection | D24 | Concurrency |
@@ -77,7 +77,7 @@ Each invariant is checked at one of these test levels:
 
 | Id | Invariant | Category | Refs | Verification |
 |---|---|---|---|---|
-| INV-A1 | An operation either persists completely (the order with its final status and all its effects) or leaves the previous state intact, including when it fails. | Decision | D18 | Fault |
+| INV-A1 | An operation either persists completely (the order with its final status and all its effects) or leaves the previous state intact, including when it fails. | Decision | D18, D36 | Fault |
 | INV-A2 | Concurrent operations of the same user produce the outcome of some sequential execution of those operations. | Protection | D13, D19, D25 | Concurrency |
 | INV-A3 | The financial outcome of a user's operation depends only on that user's orders and on market data. | Protection | D26 | Concurrency |
 | INV-I1 | At most one order exists per submission identity, even when retries arrive concurrently. | Decision | D17, D32 | Concurrency |

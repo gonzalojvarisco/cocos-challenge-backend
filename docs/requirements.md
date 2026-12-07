@@ -117,6 +117,7 @@ Whether cancellation must check the order's owner is open (Q2).
 | NFR-7 | **Documentation.** Assumptions and design decisions are documented. Every database change is justified in the documentation; relevant architectural decisions and significant schema changes are recorded in an ADR. | `[C]` |
 | NFR-8 | **Baseline preserved.** `database/database.sql` is not modified. Schema changes are made through migrations. | Project rule |
 | NFR-9 | **Financial invariants.** The system upholds the invariants and passes the scenarios defined in [domain/invariants.md](domain/invariants.md). | `[D20]`–`[D32]` |
+| NFR-10 | **Technical failures.** A technical failure (for example a lock timeout or a deadlock) persists nothing and is reported as a retryable error, never as a `REJECTED` order. | `[D36]` |
 
 ## 5. Technical constraints
 
@@ -143,6 +144,8 @@ Whether cancellation must check the order's owner is open (Q2).
 | Existing data with a holding ≤ 0 | Not listed. A SELL of it is `REJECTED`. A BUY of it is allowed if the cash is available. A negative holding sets the financial-inconsistency indicator. | FR-1.5, FR-1.9, FR-3.5, D30 |
 | Existing reservations exceed the balance or holding they reserve | The financial-inconsistency indicator is set. Operations that reduce that balance are refused; a cancellation is allowed. | FR-1.9, D30 |
 | Identical orders with different submission identities | Processed independently | NFR-3 |
+| Orders with the same timestamp | Applied in a deterministic order: `datetime`, then `id` | D35 |
+| Lock timeout or deadlock during an operation | Nothing persisted; retryable error, not `REJECTED` | NFR-10 |
 | Cancelling an already cancelled, filled or rejected order | Refused; unchanged | FR-4.2 |
 | Concurrent orders that fit individually but not together | The combined result never makes available cash or shares negative | NFR-2 |
 | The same submission retried | At most one order exists | NFR-3 |
