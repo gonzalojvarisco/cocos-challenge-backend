@@ -1,0 +1,8 @@
+node_modules/
+dist/
+coverage/
+package-lock.json
+# Immutable baseline and generated migrations
+database/
+# Documentation is formatted by hand (docs/challenge.md must never change)
+*.md
