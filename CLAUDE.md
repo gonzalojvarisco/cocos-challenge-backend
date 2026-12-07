@@ -10,12 +10,12 @@ The project is built with Spec-Driven Development. Your role is senior backend e
 
 This file evolves with the project. Update it as each step is approved.
 
-**Current status:** Phase 1. Steps 1.1 to 1.3 are closed. Next: step 1.4, which needs approval to start.
+**Current status:** Phase 1 is closed (steps 1.1 to 1.4). Next: Phase 2, which needs approval to start.
 
 Pending:
-- ADR 0003 practical verification, in step 1.4.
 - ADR 0007 final design, after Q1.
 - Q1–Q3, resolved in the Clarify step of the features they affect.
+- Review of the development dependency advisories accepted in step 1.4 (`docs/architecture.md`, section 14), in Phase 3.
 
 ## Documents
 
@@ -110,7 +110,20 @@ Pragmatic hexagonal architecture, combining functional programming with selectiv
 
 ## Commands
 
-None yet. Add install, run, database, migration, lint, test and single-test commands here when step 1.4 creates them.
+```sh
+npm ci                                   # install (exact versions from package-lock.json)
+docker compose up --build                # db (baseline from database.sql) + migrate + api on :3000
+npm run dev                              # API in watch mode; needs .env (copy .env.example) and a database
+npm run verify                           # typecheck, lint, format:check, all tests, build
+npm run test:unit                        # no Docker needed
+npm run test:integration                 # Testcontainers (PostgreSQL 17); Docker needed
+npm run test:functional                  # Supertest + Testcontainers; Docker needed
+npx vitest run <file> -t "<test name>"   # a single test
+npm run db:generate -- --name <name>     # new migration from schema.ts
+npm run db:migrate                       # apply migrations to DATABASE_URL
+```
+
+Database tests start one PostgreSQL container per Vitest project (`test/support/postgres-global-setup.ts`) and run files serially.
 
 ## Conventions
 
@@ -122,6 +135,12 @@ None yet. Add install, run, database, migration, lint, test and single-test comm
   - `UPPER_SNAKE_CASE` for global constants.
 - **Commits:** Conventional Commits, made directly on `main`. Commits are small, atomic and descriptive, so that the history shows how the project was built. Commit only after approval.
 - **Traceability:** reference the acceptance criteria ids (`AC-*`) in test names. Reference decision ids (`D#`, `A#`) in code only when it adds clarity.
+- **Imports:** ESM; relative imports end in `.js` (`NodeNext`). Type-only imports use `import type` (`verbatimModuleSyntax`).
+- **Configuration:** read environment variables only through `loadConfig` (`src/infrastructure/config/env.ts`), validated with zod. Config errors name the variable, never its value.
+- **HTTP input:** validate with `parseRequest(schema, input)` (`src/http/validation.ts`); it produces a `400 validation-failed`.
+- **Errors:** use cases throw the `ApplicationError` subclasses (`src/application/errors`); the error middleware maps them to Problem Details (`422`, `404`, `409`, `503`). Every problem has a stable kebab-case `code`. Unknown errors become a generic `500` with no internal detail.
+- **Tests:** `test/unit` (no database), `test/integration` (infrastructure against PostgreSQL), `test/functional` (HTTP with Supertest), `test/support` (shared helpers). Database tests never read the seed: they truncate the data tables (`truncateDataTables`) and create their own data.
+- **Migrations:** change `src/infrastructure/persistence/schema.ts`, then `npm run db:generate -- --name <name>`. Review the SQL, and keep foreign key and constraint names explicit (ADR 0006).
 
 ## Database gotchas
 
