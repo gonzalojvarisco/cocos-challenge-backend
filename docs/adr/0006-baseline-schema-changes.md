@@ -1,0 +1,122 @@
+# ADR 0006 — Baseline schema changes
+
+- **Status:** Accepted (2026-12-07)
+- **Date:** 2026-12-07
+- **Related:** DB1–DB9, A1, D2, D29, D33, D35, Q3, INV-O1, INV-O2, ADR 0002, ADR 0003, ADR 0004, ADR 0005, ADR 0007
+
+## Context
+
+The challenge allows the schema to be changed with justification. Each `DB#` observation is evaluated individually, and a change is adopted only if a requirement, an invariant or an access path needs it. `database/database.sql` is never modified; changes are Drizzle migrations on top of it (ADR 0003).
+
+## Evaluation of the observations
+
+| Id | Change? | Justification |
+|---|---|---|
+| DB1 negative seed holding | No | D29: historical data is not corrected. D5, D30 and D31 handle it. |
+| DB2 `FILLED` LIMIT order in the seed | No | Accepted as history (A4). |
+| DB3 instruments without market data | No | Handled by D6 and D10. |
+| DB4 NULL `open`/`high`/`low` | No | No requirement uses these columns. |
+| DB5 seed prices rounded to 2 decimals | No | The baseline cannot be modified, and the stored values are what the system uses. |
+| DB6 lowercase column names | No | Renaming adds churn and no function. They are mapped in the Drizzle schema (ADR 0003). |
+| DB7 missing constraints and indexes | **Partly** | See the changes below. |
+| DB8 `orders.size INT` for cash amounts | No | Creating cash movements is out of scope (D12). Documented as a limitation. |
+| DB9 `orders.price NUMERIC(10, 2)` | No | It bounds the inputs (Q3), and that is enough. |
+
+## Options for the integrity constraints
+
+| Option | Advantages | Costs |
+|---|---|---|
+| **A. Validated `CHECK` and `NOT NULL` constraints** | Defense in depth for INV-O1 and INV-O2. They are easy to change later, unlike PostgreSQL enum types. The baseline complies. | The migration fails if some environment holds data that violates them. That failure is explicit, so the data is never silently accepted. |
+| B. `CHECK … NOT VALID` | Applies only to new rows, matching D29 literally. | Existing rows remain unchecked, and an update of a violating historical row (for example a cancellation) would fail at that moment. |
+| C. PostgreSQL enum types | Strong typing. | Harder to change, and they need type migrations. |
+| D. No constraints | No migration. | Integrity relies only on the application. |
+
+## Decision: proposed changes
+
+### Migration 0001 — orders integrity and access path
+
+The SQL below is indicative. The actual migration is generated from the Drizzle schema.
+
+```sql
+ALTER TABLE orders
+  ALTER COLUMN instrumentid SET NOT NULL,
+  ALTER COLUMN userid       SET NOT NULL,
+  ALTER COLUMN size         SET NOT NULL,
+  ALTER COLUMN price        SET NOT NULL,
+  ALTER COLUMN type         SET NOT NULL,
+  ALTER COLUMN side         SET NOT NULL,
+  ALTER COLUMN status       SET NOT NULL,
+  ALTER COLUMN datetime     SET NOT NULL;
+
+ALTER TABLE orders
+  ADD CONSTRAINT orders_side_check   CHECK (side IN ('BUY', 'SELL', 'CASH_IN', 'CASH_OUT')),
+  ADD CONSTRAINT orders_type_check   CHECK (type IN ('MARKET', 'LIMIT')),
+  ADD CONSTRAINT orders_status_check CHECK (status IN ('NEW', 'FILLED', 'REJECTED', 'CANCELLED')),
+  ADD CONSTRAINT orders_size_check   CHECK (size > 0),
+  ADD CONSTRAINT orders_price_check  CHECK (price > 0);
+
+CREATE INDEX orders_userid_datetime_id_idx ON orders (userid, datetime, id);
+```
+
+| Change | Justification | Compatibility with the original data |
+|---|---|---|
+| `NOT NULL` on the 8 business columns | Every order needs all of them, for A6 and INV-O1. Without them, a missing value would surface as a wrong balance instead of an error. | All 11 seed orders have all 8 values. |
+| `orders_side_check` | INV-O2. The cash sides stay allowed because the history contains them (D12). | Seed values: `BUY` 6, `SELL` 3, `CASH_IN` 1, `CASH_OUT` 1. |
+| `orders_type_check` | INV-O2 | Seed values: `MARKET` 7, `LIMIT` 4. |
+| `orders_status_check` | INV-O2 | Seed values: `FILLED` 7, `NEW` 2, `CANCELLED` 1, `REJECTED` 1. |
+| `orders_size_check`, `orders_price_check` | INV-O1 | All seed sizes and prices are > 0. |
+| Composite index `(userid, datetime, id)` | Every operation and portfolio read loads the user's orders in chronological order (ADR 0004). The index serves both the filter and the order, with no sort step. It supersedes a single-column `(userid)` index, which the composite index's prefix already covers. PostgreSQL does not index foreign keys automatically. | Not applicable (an index). |
+
+**Deterministic chronological order.** D2 applies `FILLED` orders "in chronological order", but nothing prevents two orders from having the same `datetime`. The proposed total order is **`datetime ASC, id ASC`**.
+- `id` is unique and increases with insertion. A user's operations are serialized by the user lock (ADR 0005), so among a user's orders the higher `id` was always inserted later.
+- In the seed, every order has a distinct `datetime`, and `id` order matches `datetime` order.
+- **Limitation:** if the server clock went backwards, a new order could get an earlier `datetime` than an existing one. The ordering would still be deterministic, but would differ from insertion order. Accepted: A2 defines `datetime` as server time, and the application writes UTC.
+
+This order is recorded in `assumptions.md` as D35, a refinement of D2, together with its clock limitation.
+
+### Migration 0002 — market data determinism
+
+```sql
+ALTER TABLE marketdata
+  ALTER COLUMN instrumentid SET NOT NULL,
+  ALTER COLUMN date         SET NOT NULL;
+
+ALTER TABLE marketdata
+  ADD CONSTRAINT marketdata_instrumentid_date_key UNIQUE (instrumentid, date);
+```
+
+| Change | Justification | Compatibility with the original data |
+|---|---|---|
+| `NOT NULL` on `instrumentid` and `date` | A1 picks the most recent row by `date`. In PostgreSQL, `ORDER BY date DESC` puts NULLs **first** by default, so a row with a NULL date would be taken as the latest. | All 126 seed rows have both values. |
+| `UNIQUE (instrumentid, date)` | Two rows for the same instrument and date would make "the most recent row" ambiguous (A1). Its index also serves the latest-price lookup, scanned backwards on `date`. A NULL `close` in the latest row means no price (D33); `close` stays nullable. | No duplicate (`instrumentid`, `date`) pairs in the seed. |
+
+### Identifier sequences
+
+- Every `INSERT` in `database.sql` omits the `id` column, and the file never calls `setval`. The `SERIAL` sequences therefore advance with each seed row and stay consistent with `max(id)` after the baseline is loaded. This was verified statically on 2026-12-07.
+- **Step 1.4 check:** after loading the baseline, and again after the migrations, verify that for `users`, `instruments`, `orders` and `marketdata` the next sequence value is greater than `max(id)`.
+- **Test rule:** truncation uses `RESTART IDENTITY`, and fixtures never insert explicit ids. If a fixture ever needs an explicit id, it must advance the sequence with `setval`.
+
+### No silent rounding at persistence
+
+- PostgreSQL **silently rounds** a value with more than 2 decimals written into `NUMERIC(10, 2)`. Values outside the range (`abs ≥ 10^8`) raise an error, and so do `INT` overflows of `size`.
+- The application must therefore never rely on the database to round. Every price and amount is validated to at most 2 decimals and within the column range before it is persisted, and every size must fit in `INT`.
+- The exact input limits are part of Q3, and ADR 0002 performs the conversion.
+
+### Migration 0003 — `order_submissions`
+
+Pending Q1 (ADR 0007). Not designed here.
+
+### Not adopted
+
+| Candidate | Reason |
+|---|---|
+| Trigram index for search | About 65 instruments: a sequential `ILIKE` scan is enough. Revisit only with measurements. |
+| Constraints on `users` and `instruments` (unique ticker, `NOT NULL`, …) | No requirement or invariant depends on them. |
+| Changing `orders.datetime` to `timestamptz` | The timezone of the historical values is unknown, so converting them would be a guess. The application writes UTC, and this is documented. |
+| Correcting seed data (DB1, DB2) | D29. |
+
+## Consequences
+
+- The integrity constraints are a second line of defense; the domain still enforces the invariants first.
+- The migrations validate the existing rows when they are applied. Data that violated them would stop the migration explicitly, and it would then be evaluated as a new `DB#`.
+- Tests run on top of these migrations, so the constraints are exercised on every run.

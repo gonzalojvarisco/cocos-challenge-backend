@@ -1,0 +1,51 @@
+# ADR 0008 — Logging
+
+- **Status:** Accepted (2026-12-07). The `pino` dependency is approved.
+- **Date:** 2026-12-07
+- **Related:** [architecture.md](../architecture.md#logging)
+
+## Context
+
+The service needs structured logs:
+- every request, with a correlation id, its status and duration;
+- errors with their stack, server-side only;
+- a configurable log level.
+
+Logs must not contain personal data such as emails, or request bodies.
+
+## Options
+
+| Option | Advantages | Costs |
+|---|---|---|
+| **A. `pino`, plus a small custom request middleware** | Fast structured JSON logging, the de facto standard for Node. Child loggers carry the request id. Built-in redaction. One dependency. | A new dependency. |
+| B. `pino` + `pino-http` | Request logging out of the box. | A second dependency for something a ~20-line middleware does. |
+| C. A custom JSON logger over `console` | No dependency. | Reimplements levels, serialization of errors and redaction. Easy to get subtly wrong. |
+| D. `winston` | Flexible transports. | Heavier and slower. Its flexibility is not needed. |
+
+## Decision
+
+Option A.
+
+- **Logger:** created in `infrastructure/logging`, with its level taken from configuration.
+- **Request middleware:** assigns a request id (accepting a valid inbound `X-Request-Id`, otherwise generating one with `crypto.randomUUID()`) and returns it in the response. It logs one line per request with:
+  - the request id;
+  - the method;
+  - the route **pattern** (for example `/users/:userId/portfolio`), not the concrete URL;
+  - the status code;
+  - the duration;
+  - the error code, if any.
+- **Never logged:**
+  - request or response bodies;
+  - query strings;
+  - financial data: amounts, prices, quantities, balances, positions or returns;
+  - personal data, such as emails.
+
+  Redaction is configured as a safety net, but the rule is not to pass such data to the logger at all.
+- **Error handler:** logs unexpected errors with their stack.
+- **Application layer:** logs nothing for now. If a use case needs to log, a `Logger` port is added.
+- **Development:** readable output comes from piping through `pino-pretty` with `npx`, without adding it as a dependency.
+
+## Consequences
+
+- Logs are JSON on stdout, which suits Docker.
+- Diagnosing a financial problem relies on the order ids and the database, not on the logs.
