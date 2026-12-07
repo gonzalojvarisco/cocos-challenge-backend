@@ -22,7 +22,7 @@ This document records every interpretation of the challenge statement ([challeng
   - When the quantity reaches zero the position is closed, and the next BUY starts a new average.
   - `FILLED` orders are applied in chronological order.
 - **Rationale:** It is simple, it is the usual brokerage convention, and the return reflects only the position the user holds now.
-- **Status:** Approved (2026-12-06).
+- **Status:** Approved (2026-12-06). Refined by D35.
 
 ### D3 — Reservations by pending orders
 - **Decision:**
@@ -165,7 +165,7 @@ The decisions below were approved in step 1.2, Financial invariants. D20–D26 a
 #### D27 — Rounding mode
 - **Decision:** Response values are rounded to 2 decimals using HALF_UP.
 - **Rationale:** Values are rounded once, only for presentation (D16), so the cumulative bias that HALF_EVEN corrects does not arise. HALF_UP is also what readers expect.
-- **Status:** Approved (2026-12-07).
+- **Status:** Approved (2026-12-07). Refined by D34.
 
 #### D28 — Meaning of exact arithmetic
 - **Decision:** Every reported value equals the mathematically exact result, rounded once (D27). This covers divisions that do not terminate, such as the average cost and the return. The required intermediate precision is decided in step 1.3.
@@ -206,11 +206,38 @@ The decisions below were approved in step 1.2, Financial invariants. D20–D26 a
   - Reusing an identity with different content never creates a second order. The response in that case is decided in Q1.
 - **Status:** Approved (2026-12-07). Refines D17 and narrows Q1.
 
+### Step 1.3 decisions
+
+These are domain-level decisions taken in step 1.3. Technical decisions are recorded in the ADRs ([adr/](adr/)).
+
+#### D33 — NULL latest close means no price
+- **Decision:** If the most recent `marketdata` row of an instrument has a NULL `close`, the instrument has no price available. Older rows are not used as a fallback. The consequences of a missing price apply (D6, D10).
+- **Rationale:** It is A1 read literally, and avoids valuing with stale prices without saying so.
+- **Status:** Approved (2026-12-07). Refines A1.
+
+#### D34 — HALF_UP for negative values
+- **Decision:** HALF_UP rounds ties away from zero, for negative values as well: −0.125 becomes −0.13, and 0.125 becomes 0.13.
+- **Status:** Approved (2026-12-07). Refines D27.
+
+#### D35 — Deterministic chronological order of orders
+- **Decision:** "Chronological order" (D2) means `datetime ASC, id ASC`. Orders with the same timestamp are ordered by `id`.
+- **Rationale:** It is deterministic. Under the per-user lock (ADR 0005), a higher `id` among a user's orders was always inserted later.
+- **Limitation:** if the server clock goes backwards, a new order can get an earlier `datetime` than an existing one. The order stays deterministic but differs from insertion order. Accepted: `datetime` is server time (A2), written in UTC.
+- **Status:** Approved (2026-12-07). Refines D2. See ADR 0006.
+
+#### D36 — Technical failures are not financial rejections
+- **Decision:**
+  - A technical failure while processing an operation (for example a lock timeout or a deadlock) rolls everything back and persists nothing.
+  - It is reported as a retryable error (HTTP 503), never as a `REJECTED` order.
+  - `REJECTED` is reserved for insufficient available cash or shares (D8).
+  - Clients retry with the same submission identity (D32), so a retry cannot duplicate an order.
+- **Status:** Approved (2026-12-07). See ADR 0005.
+
 ## 2. Assumptions
 
 | Id | Assumption | Status |
 |---|---|---|
-| A1 | The latest price of an instrument is the `close` of its most recent `marketdata` row by date, whatever the current date is. | Approved (2026-12-06) |
+| A1 | The latest price of an instrument is the `close` of its most recent `marketdata` row by date, whatever the current date is. Refined by D33. | Approved (2026-12-06) |
 | A2 | An order's `datetime` is the server time at which the order is created. | Approved (2026-12-06) |
 | A3 | There is no market simulation: `NEW` orders never become `FILLED` by themselves. | Approved (2026-12-06) |
 | A4 | Historical `FILLED` LIMIT orders are accepted as valid history, even though new LIMIT orders are always created as `NEW` (see DB2). | Approved (2026-12-06) |
@@ -260,4 +287,6 @@ These do not block the requirements. They are decided in the Clarify step of the
 |---|---|---|
 | Q1 | Idempotency (D17, D32): how is the submission identity supplied? What is the response when an identity is reused with different content? What does a retry return? | The client supplies the identity. Reuse with different content is refused. A retry returns the original result. |
 | Q2 | Cancellation (D12): there is no authentication. Must a cancel request identify the user, and be refused when the order belongs to someone else? | Yes. |
-| Q3 | Input limits: limit prices with more than 2 decimals, and quantities, prices or amounts outside the storable ranges (DB8, DB9). | Treat them as invalid requests (D8). The exact limits are fixed in the plan. |
+| Q3 | Input limits: limit prices or amounts with more than 2 decimals, and quantities, prices or amounts outside the storable ranges (DB8, DB9). Constraints from step 1.3: PostgreSQL silently rounds excess decimals in `NUMERIC(10, 2)`, so values must never reach persistence unvalidated (ADR 0006). Conversion to JSON numbers is verified value by value. 15 significant digits is the conservative reference limit (ADR 0002). | Treat them as invalid requests (D8), with no silent rounding. The exact limits are fixed in the plan. |
+| Q4 | Latest `marketdata` row with a NULL `close`: is there no price, or is the latest non-null `close` used? | **Resolved (2026-12-07): D33.** |
+| Q5 | HALF_UP for negative values: are ties rounded away from zero? | **Resolved (2026-12-07): D34.** |
