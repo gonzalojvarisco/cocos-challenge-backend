@@ -246,6 +246,11 @@ A clean `npm ci` runs every tool (tsc, ESLint, Prettier, Vitest, Testcontainers,
 
 Phase 3 checks for upstream releases that drop the vulnerable versions, and upgrades within the stable lines.
 
+**Pending for Phase 3 — Hardening & Delivery (recorded at the close of Phase 1; not resolved yet):**
+- **Development dependency advisories:** re-evaluate the 11 moderate advisories in the table above.
+- **Type declarations in the production image:** `@types/pg` and `@types/node` are installed by `npm ci --omit=dev`, because `drizzle-orm` declares `@types/pg` as an optional peer dependency. They contain no executable code. Accepted for now; review whether to keep them.
+- **Docker base images:** `node:24-alpine` and `postgres:17` follow the latest minor release of each major version. For reproducibility, evaluate pinning them to exact versions or digests. Step 1.4 was verified with Node.js 24.23.0 and PostgreSQL 17.12 (README, "Verified environment").
+
 ## 15. Invariant coverage
 
 | Invariants | Guaranteed by |
@@ -265,7 +270,7 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 | Id | Item | Where it is resolved |
 |---|---|---|
 | Q1–Q3 | Idempotency contract, cancellation ownership, input limits (Q3 includes the precision constraints of ADR 0002 and ADR 0006) | Clarify of each feature |
-| Development dependency advisories | The 11 moderate `npm audit` advisories accepted in step 1.4 (section 14) | Phase 3 |
+| Phase 3 hardening tasks | Development dependency advisories, type declarations in the production image, pinning the Docker base images (section 14) | Phase 3 |
 | ADR 0007 | Final idempotency table design | Order-submission plan, after Q1 |
 
 Q4 and Q5 were resolved as D33 and D34.
