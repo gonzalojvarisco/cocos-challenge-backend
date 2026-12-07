@@ -1,0 +1,253 @@
+# Architecture
+
+- **Status:** Approved (step 1.3, 2026-12-07). ADR 0003 is still to be verified in practice in step 1.4. ADR 0007 is final only after Q1.
+- **Date:** 2026-12-07
+
+This document describes how the system is built to meet [requirements.md](requirements.md) and [domain/invariants.md](domain/invariants.md). Business rules are referenced by id (`D#`, `A#`, `INV-*`) and not restated. Significant decisions have their own ADR in [adr/](adr/), with alternatives and trade-offs. This document summarizes them.
+
+| ADR | Decision | Status |
+|---|---|---|
+| [0001](adr/0001-hexagonal-architecture-and-source-layout.md) | Layer-first hexagonal layout and dependency rule | Accepted |
+| [0002](adr/0002-money-and-quantity-arithmetic.md) | `bigint` cents plus exact fractions; no decimal library | Accepted |
+| [0003](adr/0003-persistence-and-migrations.md) | Baseline from `database.sql`, Drizzle migrations on top | Accepted conceptually; verified in step 1.4 |
+| [0004](adr/0004-derived-account-state.md) | Account state derived on demand; no materialized tables | Accepted |
+| [0005](adr/0005-concurrency-control-and-transactions.md) | Per-user row lock in `READ COMMITTED` transactions; `REPEATABLE READ READ ONLY` portfolio reads; transaction-local lock timeout | Accepted |
+| [0006](adr/0006-baseline-schema-changes.md) | Integrity constraints, composite index, deterministic order; seed data untouched | Accepted |
+| [0007](adr/0007-idempotency-storage.md) | Separate `order_submissions` table | Accepted conceptually; final design after Q1 |
+| [0008](adr/0008-logging.md) | `pino` for structured logging | Accepted |
+
+## 1. Layers
+
+| Layer | Folder | Form | Depends on |
+|---|---|---|---|
+| Domain | `src/domain` | Classes for entities with invariants; pure functions for rules and calculations | Nothing |
+| Application | `src/application` | Use-case classes; ports as interfaces | Domain |
+| Infrastructure (output adapters) | `src/infrastructure` | Classes implementing ports: persistence, clock, logging, config | Application, domain |
+| HTTP (input adapters) | `src/http` | Functions: routes, controllers, middlewares, zod schemas, presenters | Application, domain types |
+| Composition root | `src/composition-root.ts` | Manual dependency injection | Everything |
+
+The dependency rule is enforced with an ESLint import restriction (ADR 0001).
+
+## 2. Source layout
+
+```
+src/
+  domain/
+    shared/          money.ts, quantity.ts, fraction.ts, rounding.ts, domain-error.ts
+    order/           order.ts (entity), order-attributes.ts (side/type/status unions),
+                     evaluate-order.ts, quantity-from-amount.ts
+    account/         account-state.ts (cash, reservations, holdings, cost basis),
+                     financial-consistency.ts
+    portfolio/       value-portfolio.ts
+    instrument/      instrument.ts
+  application/
+    ports/           user-repository.ts, instrument-repository.ts, market-data-repository.ts,
+                     order-repository.ts, order-submission-repository.ts,
+                     transaction-runner.ts, clock.ts
+    use-cases/       get-portfolio.ts, search-instruments.ts, submit-order.ts, cancel-order.ts
+    errors/          application-errors.ts
+  infrastructure/
+    config/          env.ts
+    logging/         logger.ts
+    clock/           system-clock.ts
+    persistence/     client.ts, schema.ts, drizzle-transaction-runner.ts, migrate.ts,
+                     repositories/
+  http/
+    app.ts           Express app factory (receives the use cases)
+    routes/  controllers/  schemas/  presenters/  middlewares/
+  composition-root.ts
+  main.ts
+database/
+  database.sql       baseline (immutable)
+  migrations/        Drizzle Kit output
+test/
+  unit/  integration/  functional/  support/ (containers, builders, fakes)
+```
+
+## 3. Domain model
+
+| Element | Form | Responsibility | Invariants |
+|---|---|---|---|
+| `Money`, `Quantity`, `Fraction` | Immutable classes | Exact arithmetic (ADR 0002) | INV-N1–INV-N4 |
+| `Order` | Entity class | Structural validity at creation; the `NEW → CANCELLED` transition through `cancel()`; immutability otherwise | INV-O1–INV-O6 |
+| `Instrument` | Read-only type | Identification and type (`MONEDA` or not) | INV-O3 |
+| `deriveAccountState(orders)` | Pure function | Folds the orders chronologically into the cash balance, reservations, holdings and weighted average cost (A6, D2, D3) | INV-B3, INV-B4, INV-B5, INV-P1 |
+| `quantityFromAmount(amount, price)` | Pure function | floor(amount / price) | INV-M2, INV-N2 |
+| `evaluateOrder(intent, state)` | Pure function | Decides `FILLED`, `NEW` or `REJECTED`, using the D30 "reduces" rule | INV-B1, INV-B2, INV-B6, INV-O4 |
+| `detectFinancialInconsistency(state)` | Pure function | D31 | INV-P6 |
+| `valuePortfolio(state, prices)` | Pure function | Positions, total value, return, partial valuation (D1, D4–D6) | INV-P5, INV-P6 |
+
+A `REJECTED` decision is an outcome, not an error: it is returned as a value and persisted.
+
+## 4. Use cases and ports
+
+| Use case | Ports used | Transaction |
+|---|---|---|
+| `GetPortfolio` | `UserRepository`, `OrderRepository`, `InstrumentRepository`, `MarketDataRepository` | One `REPEATABLE READ READ ONLY` transaction shared by all its queries, without a user lock (ADR 0005 §4) |
+| `SearchInstruments` | `InstrumentRepository` | None |
+| `SubmitOrder` | `TransactionRunner` (which provides the transactional repositories), `Clock` | Per-user lock |
+| `CancelOrder` | `OrderRepository`, `TransactionRunner` | Per-user lock |
+
+`TransactionRunner.runForUser(userId, work)` is the only way to perform a financial write. `TransactionRunner` is an application port (`application/ports/transaction-runner.ts`). Its implementation, `DrizzleTransactionRunner`, lives in `infrastructure/persistence/` and is injected by the composition root. Inside it, the user's lock comes first, and every query, validation and write that follows shares that same transaction. The application states that the work must be serialized per user; the infrastructure decides how (ADR 0005 §1).
+
+## 5. Main flows
+
+**Submit order**
+1. `http`: validate the body with zod (shape, types, the combination of quantity and amount, the LIMIT price rule) and build the command. Monetary inputs become `Money`.
+2. `SubmitOrder` → `runForUser(userId)`. Inside the transaction:
+   1. Lock the user. If the user does not exist, the result is not found.
+   2. Look up the submission identity (Q1).
+   3. Load the instrument: if it does not exist, not found; if it is `MONEDA`, an invalid request.
+   4. Determine the execution price: for MARKET, the latest price, and an invalid request if there is none (D10); for LIMIT, the limit price.
+   5. Compute the quantity from the amount if needed. Zero shares is an invalid request (D9).
+   6. Load the user's orders, then `deriveAccountState` and `evaluateOrder`.
+   7. Create the `Order` with `Clock.now()`, then insert the order and its submission record.
+3. `http`: respond with the order, including `REJECTED` ones. The status codes follow section 8.
+
+**Cancel order:** read the order only to learn its owner, and discard that read. Then `runForUser(owner)`: re-read the order under the lock, call `order.cancel()` and run the conditional update. If Q2 makes the request carry the user id, lock that user directly (ADR 0005 §2).
+
+**Portfolio:** in one read-only snapshot (ADR 0005 §4), check that the user exists, then read the user's orders in chronological order, the instruments and the latest prices. Then `deriveAccountState`, `valuePortfolio` and the presenter (rounding, D27 and D34).
+
+**Search:** validate the query, then a case-insensitive `ILIKE` on ticker or name, excluding `MONEDA` (D14, D15). The search text is escaped before it is placed in the `ILIKE` pattern, so `%` and `_` match literally.
+
+## 6. Persistence and transactions
+
+- **Data access:** Drizzle ORM over `pg`. The schema maps the lowercase columns (DB6). Repositories map rows to domain objects; `NUMERIC` strings go straight to `Money` (ADR 0002).
+- **Baseline and migrations:** ADR 0003.
+- **Transactions:** a `READ COMMITTED` transaction that locks the `users` row first, then reads, validates and writes, all in the same transaction (ADR 0005).
+  - Locks are always acquired in the same order, which prevents lock-order deadlocks between this system's transactions. Deadlocks are not ruled out absolutely; PostgreSQL detects them and aborts one transaction, which is rolled back.
+  - Lock waits are bounded by `SET LOCAL lock_timeout`, from `DB_LOCK_TIMEOUT_MS` (default 5000 ms).
+  - A lock timeout or a deadlock rolls back the whole transaction and is reported as a retryable 503 (D36). There are no automatic retries.
+- **Portfolio reads:** every query runs in one `REPEATABLE READ READ ONLY` transaction, without a user lock (ADR 0005 §4).
+- **Schema changes (ADR 0006):**
+  - `CHECK` and `NOT NULL` constraints on `orders`.
+  - A composite index `orders (userid, datetime, id)`.
+  - `NOT NULL` and `UNIQUE (instrumentid, date)` on `marketdata`.
+  - The idempotency table depends on Q1 (ADR 0007).
+- **Chronological order of orders:** `datetime ASC, id ASC` (D35). It is deterministic even when timestamps are equal. The limitation if the clock goes backwards is documented in D35.
+- **No silent rounding:** values are validated (at most 2 decimals, within range) before they reach `NUMERIC(10, 2)`, which would otherwise round them silently (ADR 0006, Q3).
+- **Sequences:** test fixtures never insert explicit ids. Truncation uses `RESTART IDENTITY` (ADR 0006).
+- **Pool:** its size comes from configuration. Graceful shutdown closes the HTTP server first, then the pool.
+
+## 7. Money and quantities
+
+ADR 0002 (Accepted). In short:
+- **Representation:** money as `bigint` cents, quantities as integers, and the average cost and the return as canonical exact fractions (reduced by gcd, positive denominator). Everything lives in `domain/shared`.
+- **No floating point** in any calculation path.
+- **Rounding:** once, HALF_UP with ties away from zero (D27, D34), in the presenters.
+- **Inputs:** JSON numbers are converted through their decimal string form, within the limits set by Q3. `NUMERIC` values are read from PostgreSQL as strings.
+- **Outputs:** each value is emitted only if its conversion to a JSON number is verified to be exact. Otherwise the response fails explicitly; values are never silently imprecise. 15 significant digits (below 10^13 with 2 decimals) is the conservative reference limit, not an exact JavaScript limit (ADR 0002).
+
+## 8. Validation and errors
+
+**Validation layers:**
+1. **HTTP (zod):** shape, types, required and exclusive fields, positivity, decimal places and ranges (Q3).
+2. **Application:** existence (user, instrument, order) and rules that depend on data (`MONEDA` instrument, no price, zero shares).
+3. **Domain:** entity invariants, as defense in depth (INV-O*).
+4. **Database:** constraints (ADR 0006).
+
+**Error taxonomy.** Domain and application errors are typed classes with a stable `code`; the HTTP adapter maps each type to a status. Expected business outcomes, such as `REJECTED`, are values and not errors.
+
+| Error type | Examples | HTTP (proposed convention) |
+|---|---|---|
+| Validation | zod failure | 400 |
+| Invalid request (business) | `MONEDA` instrument, zero shares, MARKET without price | 422 |
+| Not found | Unknown user, instrument or order | 404 |
+| Conflict | Cancelling a non-`NEW` order; identity reuse with different content (Q1) | 409 |
+| Temporarily unavailable | Lock timeout or deadlock: technical, never a `REJECTED` order (D36, ADR 0005 §5) | 503, retryable; logged without exposing internals |
+| Unexpected | Anything else | 500, generic body, logged with its stack |
+
+**Error response format: RFC 9457 Problem Details** (`application/problem+json`). Approved. It carries `type`, `title`, `status` and `detail`, plus extensions such as `code` and `errors`. The final status codes and bodies are fixed in each feature spec.
+
+## 9. Logging
+
+ADR 0008 (Accepted). In short:
+- **Library:** `pino`, writing JSON to stdout.
+- **Request id:** from `X-Request-Id`, or generated.
+- **Per request:** one log line with method, route pattern, status, duration and error code.
+- **Unexpected errors:** logged with their stack.
+- **Never logged:** bodies, query strings, financial data (amounts, prices, quantities, balances, positions, returns) and personal data.
+
+## 10. Configuration
+
+- **Environment variables:** `NODE_ENV`, `PORT`, `DATABASE_URL`, `DB_POOL_MAX`, `LOG_LEVEL` and `DB_LOCK_TIMEOUT_MS` (default 5000). They are validated with zod at startup, and the process fails fast on invalid configuration.
+- **Local `.env` file:** loaded with Node's native `--env-file-if-exists`, so `dotenv` is not needed. A `.env.example` is committed; `.env` is ignored.
+- **Single reader:** configuration is read once, in the composition root, and passed down explicitly.
+
+## 11. Docker
+
+- **`Dockerfile`:** multi-stage, based on `node:24-alpine`.
+  - The build stage installs dependencies with `npm ci` and compiles with `tsc`.
+  - The runtime stage installs production dependencies only (`npm ci --omit=dev`) and runs as the non-root `node` user with `node dist/main.js`.
+  - `pg` is pure JavaScript, so Alpine raises no native build issues.
+- **`docker-compose.yml`:**
+  - `db`: `postgres:17`, with `database/database.sql` mounted read-only in `/docker-entrypoint-initdb.d`, a `pg_isready` healthcheck and a named volume.
+  - `migrate`: a one-off service that runs the programmatic Drizzle migrator. It depends on `db` being healthy.
+  - `api`: depends on `migrate` completing successfully.
+- **Migrations:** they never run on application startup. Running them separately avoids concurrent migrations when several instances start.
+
+## 12. Testing
+
+| Level | Scope | Tooling | Database |
+|---|---|---|---|
+| Unit | Domain functions and entities; use cases with in-memory fakes of the ports | Vitest | None |
+| Integration | Repositories, the transaction runner, migrations, constraints | Vitest + Testcontainers | PostgreSQL 17 container |
+| Functional | HTTP API end to end: acceptance criteria (`AC-*`), concurrency and fault scenarios (`CS-*`), the required order-submission test | Vitest + Supertest + Testcontainers | PostgreSQL 17 container |
+
+- **Container lifecycle:** one container per test run, started in the Vitest global setup. It runs the baseline, then the migrations, and the data is truncated before each test (ADR 0003). Database tests run serially at first.
+- **Concurrency scenarios:** they launch parallel requests (`Promise.all`) over separate pool connections and assert the invariants on the final state.
+- **Fault scenarios:** a test-specific composition root wraps a repository so that it throws inside the transaction (CS-10, CS-16).
+- **Test data:** builders in `test/support` create users, instruments, prices and orders. No test reads the seed.
+- **Naming:** test names include the acceptance criterion or scenario id (`AC-OR-05`, `CS-04`).
+
+## 13. Runtime and tooling
+
+**Express 5.** It forwards rejected promises from async handlers to the error middleware, which removes the need for wrapper utilities.
+
+**TypeScript execution (approved):**
+- `tsx` for development (watch mode).
+- `tsc` for type checking (`--noEmit`) and for the production build.
+- Node runs the compiled JavaScript in production (`node dist/main.js`).
+
+**Module system:** ESM (`"type": "module"`), TypeScript `strict`, `module`/`moduleResolution` set to `NodeNext`.
+
+**Local prerequisite:** Node.js 24 LTS. As of 2026-12-07 it is not installed on the development machine, and it is needed before step 1.4. Docker is available.
+
+## 14. Dependencies
+
+| Package | Purpose | Status |
+|---|---|---|
+| `express`, `zod`, `drizzle-orm`, `pg` | Runtime stack | Agreed |
+| `typescript`, `drizzle-kit`, `vitest`, `supertest`, `@testcontainers/postgresql`, `eslint`, `typescript-eslint`, `prettier`, `eslint-config-prettier` | Development stack | Agreed |
+| `@types/express`, `@types/pg`, `@types/supertest`, `@types/node` | Type definitions for the agreed stack | Agreed (implied) |
+| `pino` | Structured logging (ADR 0008) | Approved |
+| `tsx` | TypeScript execution in development | Approved |
+
+**Dependency rules:**
+- Every dependency is pinned to an exact version: no `^` or `~` ranges. For example, the latest stable `drizzle-kit` 0.31.x (ADR 0003).
+- `package-lock.json` is committed.
+- Docker builds and continuous integration install dependencies with `npm ci`, never `npm install`.
+
+## 15. Invariant coverage
+
+| Invariants | Guaranteed by |
+|---|---|
+| INV-O1–INV-O5 | The `Order` entity, zod schemas, database constraints (ADR 0006) |
+| INV-O6 | Repositories expose only inserts and the conditional status update; no delete |
+| INV-B1–INV-B6, INV-M1–INV-M4 | `evaluateOrder` and `deriveAccountState`, inside the per-user transaction |
+| INV-P1, INV-P5, INV-P6 | `deriveAccountState`, `valuePortfolio`, `detectFinancialInconsistency` |
+| INV-P2 | Not applicable: no precomputed state (ADR 0004) |
+| INV-P3, INV-P4 | Responses sent after commit; portfolio reads from one read-only snapshot (ADR 0005 §4) |
+| INV-A1–INV-A3, INV-I5 | `TransactionRunner` with the per-user lock (ADR 0005) |
+| INV-I1–INV-I4 | `order_submissions` inside the same transaction (ADR 0007, pending Q1) |
+| INV-N1–INV-N4 | The exact-arithmetic module and the rounding function (ADR 0002) |
+
+## 16. Open items
+
+| Id | Item | Where it is resolved |
+|---|---|---|
+| Q1–Q3 | Idempotency contract, cancellation ownership, input limits (Q3 includes the precision constraints of ADR 0002 and ADR 0006) | Clarify of each feature |
+| ADR 0003 checklist | Baseline from scratch, repeated runs, development and test consistency, sequences | Step 1.4 |
+| ADR 0007 | Final idempotency table design | Order-submission plan, after Q1 |
+
+Q4 and Q5 were resolved as D33 and D34.
