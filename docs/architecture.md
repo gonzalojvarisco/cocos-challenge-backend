@@ -1,6 +1,6 @@
 # Architecture
 
-- **Status:** Approved (step 1.3, 2026-12-07). ADR 0003 is still to be verified in practice in step 1.4. ADR 0007 is final only after Q1.
+- **Status:** Approved (step 1.3, 2026-12-07). ADR 0003 was verified in practice in step 1.4. ADR 0007 is final only after Q1.
 - **Date:** 2026-12-07
 
 This document describes how the system is built to meet [requirements.md](requirements.md) and [domain/invariants.md](domain/invariants.md). Business rules are referenced by id (`D#`, `A#`, `INV-*`) and not restated. Significant decisions have their own ADR in [adr/](adr/), with alternatives and trade-offs. This document summarizes them.
@@ -9,7 +9,7 @@ This document describes how the system is built to meet [requirements.md](requir
 |---|---|---|
 | [0001](adr/0001-hexagonal-architecture-and-source-layout.md) | Layer-first hexagonal layout and dependency rule | Accepted |
 | [0002](adr/0002-money-and-quantity-arithmetic.md) | `bigint` cents plus exact fractions; no decimal library | Accepted |
-| [0003](adr/0003-persistence-and-migrations.md) | Baseline from `database.sql`, Drizzle migrations on top | Accepted conceptually; verified in step 1.4 |
+| [0003](adr/0003-persistence-and-migrations.md) | Baseline from `database.sql`, Drizzle migrations on top | Accepted; verified in step 1.4 |
 | [0004](adr/0004-derived-account-state.md) | Account state derived on demand; no materialized tables | Accepted |
 | [0005](adr/0005-concurrency-control-and-transactions.md) | Per-user row lock in `READ COMMITTED` transactions; `REPEATABLE READ READ ONLY` portfolio reads; transaction-local lock timeout | Accepted |
 | [0006](adr/0006-baseline-schema-changes.md) | Integrity constraints, composite index, deterministic order; seed data untouched | Accepted |
@@ -211,7 +211,7 @@ ADR 0008 (Accepted). In short:
 
 **Module system:** ESM (`"type": "module"`), TypeScript `strict`, `module`/`moduleResolution` set to `NodeNext`.
 
-**Local prerequisite:** Node.js 24 LTS. As of 2026-12-07 it is not installed on the development machine, and it is needed before step 1.4. Docker is available.
+**Local prerequisites:** Node.js 24 LTS and npm for the scripts; Docker for the database tests (Testcontainers) and for Compose.
 
 ## 14. Dependencies
 
@@ -220,6 +220,7 @@ ADR 0008 (Accepted). In short:
 | `express`, `zod`, `drizzle-orm`, `pg` | Runtime stack | Agreed |
 | `typescript`, `drizzle-kit`, `vitest`, `supertest`, `@testcontainers/postgresql`, `eslint`, `typescript-eslint`, `prettier`, `eslint-config-prettier` | Development stack | Agreed |
 | `@types/express`, `@types/pg`, `@types/supertest`, `@types/node` | Type definitions for the agreed stack | Agreed (implied) |
+| `@eslint/js` | ESLint recommended rules for the flat config, published separately from `eslint` | Agreed (implied by ESLint) |
 | `pino` | Structured logging (ADR 0008) | Approved |
 | `tsx` | TypeScript execution in development | Approved |
 
@@ -227,6 +228,23 @@ ADR 0008 (Accepted). In short:
 - Every dependency is pinned to an exact version: no `^` or `~` ranges. For example, the latest stable `drizzle-kit` 0.31.x (ADR 0003).
 - `package-lock.json` is committed.
 - Docker builds and continuous integration install dependencies with `npm ci`, never `npm install`.
+- Never run `npm audit fix --force`: its fixes downgrade or break pinned dependencies.
+
+**Install scripts (step 1.4, approved):** npm 11 runs no install script that `allowScripts` does not cover, and none is allowlisted. The packages with scripts are all development dependencies:
+- `esbuild` (0.18.20, 0.25.12, 0.28.2): its script only verifies the platform binary, which npm installs anyway as the optional dependency `@esbuild/linux-x64`.
+- `ssh2`: it builds an optional native crypto binding and falls back to pure JavaScript.
+- `protobufjs`: version checks only.
+
+A clean `npm ci` runs every tool (tsc, ESLint, Prettier, Vitest, Testcontainers, tsx, drizzle-kit) without them. Revisit this if a tool fails after a clean install.
+
+**Known advisories (step 1.4, accepted temporarily; review in Phase 3).** `npm audit` reports 11 moderate advisories, all in development dependencies; `npm audit --omit=dev` reports none, and the production image does not contain them.
+
+| Chain | Advisories | Risk for this project | Fix `npm audit` proposes |
+|---|---|---|---|
+| `drizzle-kit` → `@esbuild-kit/esm-loader` → `@esbuild-kit/core-utils` → `esbuild` ≤ 0.24.2 (4 packages) | GHSA-67mh-4wv8-2f99: esbuild's development server answers requests from any website | None in practice: drizzle-kit never starts esbuild's development server, and it runs only on developer machines | Downgrade `drizzle-kit` to 0.18.1, which is incompatible with ADR 0003 |
+| `@testcontainers/postgresql` → `testcontainers` → `archiver` → `archiver-utils`, `zip-stream` → `glob` ≤ 14.0.5 → `minimatch` 7.0.0–11.0.7 (7 packages) | GHSA-3g3m-2fjr-6pw4, GHSA-c6wh-w8c3-cv3g (`glob`); GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4 (`minimatch`) | Low: they need untrusted glob patterns or paths, and the tests use none. They run only in test processes | Downgrade `@testcontainers/postgresql` to 10.10.4, a breaking change |
+
+Phase 3 checks for upstream releases that drop the vulnerable versions, and upgrades within the stable lines.
 
 ## 15. Invariant coverage
 
@@ -247,7 +265,7 @@ ADR 0008 (Accepted). In short:
 | Id | Item | Where it is resolved |
 |---|---|---|
 | Q1–Q3 | Idempotency contract, cancellation ownership, input limits (Q3 includes the precision constraints of ADR 0002 and ADR 0006) | Clarify of each feature |
-| ADR 0003 checklist | Baseline from scratch, repeated runs, development and test consistency, sequences | Step 1.4 |
+| Development dependency advisories | The 11 moderate `npm audit` advisories accepted in step 1.4 (section 14) | Phase 3 |
 | ADR 0007 | Final idempotency table design | Order-submission plan, after Q1 |
 
 Q4 and Q5 were resolved as D33 and D34.

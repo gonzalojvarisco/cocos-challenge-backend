@@ -1,6 +1,6 @@
 # ADR 0003 — Persistence and migrations
 
-- **Status:** Accepted conceptually (2026-12-07). The procedure below is verified in practice in step 1.4.
+- **Status:** Accepted (2026-12-07). The procedure was verified in practice in step 1.4; see the checklist.
 - **Date:** 2026-12-07
 - **Related:** NFR-8, DB6, CLAUDE.md (immutable files)
 
@@ -27,7 +27,7 @@ Option A.
 
 ## Version and procedure verification
 
-Research done on 2026-12-07, against the documentation only; it is still to be checked in practice.
+Research done on 2026-12-07 against the documentation, then checked in practice in step 1.4 (see the checklist).
 
 **Versions:**
 - The latest **stable** Drizzle Kit line is **0.31.x** (0.31.11 at the time of writing). The **1.0** line is still in release candidates (rc.6) and changes the migration layout: one folder per migration, and no `meta/_journal.json`.
@@ -44,16 +44,18 @@ Research done on 2026-12-07, against the documentation only; it is still to be c
    - **Tests:** the Testcontainers setup does the same, then truncates the data tables.
    - **Production image:** migrations run with the programmatic migrator of `drizzle-orm`; `drizzle-kit` stays a development dependency.
 
-**Checklist for step 1.4.** Each item passes, or this ADR is revised:
-- [ ] The installed `drizzle-kit` is the latest stable 0.31.x, pinned exactly.
-- [ ] `generate` produces `0000_baseline` with a snapshot that matches the baseline (tables, columns, types, foreign keys).
-- [ ] The migrator applies the no-op `0000_baseline` on a database built from `database.sql`, and records it.
-- [ ] After a schema change, `generate` emits only the diff, never a `CREATE TABLE` for a baseline table.
-- [ ] `check()`, `unique()` and multi-column `index()` are emitted by `generate`. Unique constraints and indexes are documented for this line; `check()` support in 0.31.x is unconfirmed. If it is not supported, the constraints go into a custom migration (`generate --custom`) and this ADR records it.
-- [ ] **From scratch:** initializing an empty PostgreSQL 17 database (baseline, then migrations) succeeds, both in Compose and in Testcontainers.
-- [ ] **Repeated runs:** running the migrator again on an already migrated database is a no-op with no errors. Recreating from scratch a second time yields the same schema.
-- [ ] **Development and test consistency:** Compose and Testcontainers use the same PostgreSQL major version (17), the same `database.sql` and the same migrations folder. Comparing the resulting schema (tables, columns, constraints, indexes) between both environments shows no differences.
-- [ ] **Sequences:** after the baseline and after the migrations, the next value of every `SERIAL` sequence is greater than `max(id)` of its table (ADR 0006).
+**Checklist for step 1.4.** Each item passes, or this ADR is revised. All items passed on 2026-12-07, with `drizzle-kit` 0.31.11, `drizzle-orm` 0.45.4 and PostgreSQL 17:
+- [x] The installed `drizzle-kit` is the latest stable 0.31.x, pinned exactly.
+- [x] `generate` produces `0000_baseline` with a snapshot that matches the baseline (tables, columns, types, foreign keys). The generated foreign keys keep the names PostgreSQL gave them in the baseline (`*_fkey`).
+- [x] The migrator applies the no-op `0000_baseline` on a database built from `database.sql`, and records it. The no-op body is comments plus `SELECT 1;`, so the migration has one executable statement.
+- [x] After a schema change, `generate` emits only the diff, never a `CREATE TABLE` for a baseline table (`0001_orders_integrity`, `0002_marketdata_integrity`). A further `generate` reports no changes.
+- [x] `check()`, `unique()` and multi-column `index()` are emitted by `generate`. `check()` is supported in 0.31.11, so no custom migration is needed.
+- [x] **From scratch:** initializing an empty PostgreSQL 17 database (baseline, then migrations) succeeds, both in Compose and in Testcontainers.
+- [x] **Repeated runs:** running the migrator again on an already migrated database is a no-op with no errors. Recreating from scratch a second time yields the same schema.
+- [x] **Development and test consistency:** Compose and Testcontainers use the same PostgreSQL major version (17), the same `database.sql` and the same migrations folder. The `pg_dump --schema-only` of the Compose database and of a database built with the test procedure (`test/support/database.ts`) are identical.
+- [x] **Sequences:** after the baseline and after the migrations, the next value of every `SERIAL` sequence is greater than `max(id)` of its table (ADR 0006).
+
+The checks that can run without Compose stay as permanent integration tests in `test/integration/persistence/migrations.test.ts`.
 
 ## Consequences
 

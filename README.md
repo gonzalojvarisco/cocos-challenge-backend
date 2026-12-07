@@ -1,0 +1,96 @@
+# Cocos Challenge — Backend
+
+REST API for the Cocos backend challenge: portfolio, asset search, and order submission and cancellation.
+
+> **Status:** project scaffolding only (step 1.4). No business endpoints exist yet; every route answers `404` in the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details format.
+
+## Prerequisites
+
+- Node.js 24 LTS and npm.
+- Docker with Docker Compose. Needed for the local database and for the integration and functional tests, which start PostgreSQL 17 with Testcontainers.
+
+## Run with Docker Compose
+
+```sh
+docker compose up --build
+```
+
+Compose starts three services:
+
+1. `db`: PostgreSQL 17. On an empty volume it runs `database/database.sql`, which creates the baseline schema and its seed.
+2. `migrate`: applies the Drizzle migrations in `database/migrations`, then exits.
+3. `api`: starts once the migrations succeed, on `http://localhost:3000`.
+
+To change the host ports, set `API_PORT` or `DB_PORT`. To start again from an empty database, run `docker compose down -v`.
+
+## Run locally
+
+```sh
+npm ci
+cp .env.example .env
+docker compose up -d db      # database only
+npm run db:migrate
+npm run dev                  # watch mode
+```
+
+## Run the scripts without Node on the host
+
+Any npm script can run in a `node:24-alpine` container. A named volume keeps `node_modules` out of the working tree. The Docker socket and `TESTCONTAINERS_HOST_OVERRIDE` let the database tests start PostgreSQL from inside the container (Docker Desktop):
+
+```sh
+docker run --rm -v "$PWD:/app" -v cocos-node-modules:/app/node_modules -w /app node:24-alpine npm ci
+docker run --rm -v "$PWD:/app" -v cocos-node-modules:/app/node_modules -w /app \
+  -v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal \
+  node:24-alpine npm run verify
+```
+
+The first database test run pulls the `postgres:17` image, with no progress output.
+
+## Verified environment
+
+Step 1.4 was verified on 2026-12-07 with:
+
+| Component | Version |
+|---|---|
+| Node.js | 24.23.0 (`node:24-alpine`, Alpine 3.25.0) |
+| npm | 11.21.3 |
+| PostgreSQL | 17.12 (`postgres:17`) |
+| Docker Engine / Docker Compose | 29.7.2 / 5.4.0 (Docker Desktop) |
+
+The `node:24-alpine` and `postgres:17` tags follow the latest minor release of each major version. The npm packages are pinned exactly in `package-lock.json`.
+
+## Configuration
+
+Environment variables, validated at startup. `.env.example` lists them with local defaults.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATABASE_URL` | none (required) | PostgreSQL connection string (`postgres://` or `postgresql://`) |
+| `PORT` | `3000` | HTTP port |
+| `NODE_ENV` | `development` | `development`, `test` or `production` |
+| `DB_POOL_MAX` | `10` | Maximum connections in the pool |
+| `DB_LOCK_TIMEOUT_MS` | `5000` | Lock timeout of financial transactions |
+| `LOG_LEVEL` | `info` | pino log level |
+
+## Scripts
+
+| Script | What it does |
+|---|---|
+| `npm run dev` | Runs the API from source with `tsx`, in watch mode |
+| `npm run build` / `npm start` | Compiles to `dist/` / runs the compiled API |
+| `npm run typecheck` | Type-checks sources and tests |
+| `npm run lint` | ESLint, including the layer import rules |
+| `npm run format` / `npm run format:check` | Prettier |
+| `npm test` | All tests: unit, integration and functional |
+| `npm run test:unit` | Unit tests only; no Docker needed |
+| `npm run test:integration` / `npm run test:functional` | Database and HTTP tests (Docker needed) |
+| `npm run db:generate` | Generates a migration from the Drizzle schema |
+| `npm run db:migrate` | Applies pending migrations to `DATABASE_URL` |
+| `npm run verify` | Type-check, lint, format check, all tests and build |
+
+## Documentation
+
+- [Challenge statement](docs/challenge.md)
+- [Requirements](docs/requirements.md) and [decisions and assumptions](docs/assumptions.md)
+- [Financial invariants](docs/domain/invariants.md)
+- [Architecture](docs/architecture.md) and [ADRs](docs/adr/)
