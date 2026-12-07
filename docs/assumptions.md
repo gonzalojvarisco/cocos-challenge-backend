@@ -41,7 +41,7 @@ This document records every interpretation of the challenge statement ([challeng
 ### D5 — Non-positive holdings
 - **Decision:** Instruments whose holding is ≤ 0 are excluded from the portfolio: they are not listed and do not add to the total value. Any such holding found in existing data is documented as a data inconsistency (see DB1).
 - **Rationale:** The portfolio lists the assets the user *owns*. D19 prevents new operations from producing negative holdings, so one can only come from inconsistent pre-existing data.
-- **Status:** Approved (2026-12-06).
+- **Status:** Approved (2026-12-06). Refined by D31.
 
 ### D6 — Positions without a price
 - **Decision:**
@@ -49,7 +49,7 @@ This document records every interpretation of the challenge statement ([challeng
   - Its value is excluded from the total account value.
   - The portfolio response explicitly indicates that the valuation is **partial**.
 - **Rationale:** Valuing it at zero would report a false figure. Flagging the valuation as partial keeps the total honest.
-- **Status:** Approved (2026-12-06).
+- **Status:** Approved (2026-12-06). Refined by D31.
 
 ### D7 — Quantity from an ARS amount
 - **Decision:** quantity = floor(amount / execution price), where the execution price is the latest `close` for MARKET and the limit price for LIMIT.
@@ -116,7 +116,7 @@ This document records every interpretation of the challenge statement ([challeng
 
 ### D17 — Idempotency
 - **Decision:** Retries of the same order submission must not create duplicate orders.
-- **Status:** Approved (2026-12-06). How a retry is identified is an open question (Q1).
+- **Status:** Approved (2026-12-06). Refined by D32. How a retry is identified is an open question (Q1).
 
 ### D18 — Atomicity
 - **Decision:** An order and all of its financial effects are recorded completely or not at all. No partial state is persisted or observable after a failure.
@@ -124,7 +124,87 @@ This document records every interpretation of the challenge statement ([challeng
 
 ### D19 — Financial consistency
 - **Decision:** No new operation may leave a user's available cash or available shares below zero, including under concurrent requests.
-- **Status:** Approved (2026-12-06).
+- **Status:** Approved (2026-12-06). Refined by D30.
+
+### Step 1.2 decisions
+
+The decisions below were approved in step 1.2, Financial invariants. D20–D26 are **additional protections**: the challenge does not require them. D27–D32 refine or complete earlier decisions. How each one is achieved is decided in step 1.3. The invariants they support are in [domain/invariants.md](domain/invariants.md).
+
+#### D20 — Orders are immutable
+- **Decision:** Once created, an order is never deleted, and none of its attributes change except `status` when a `NEW` order is cancelled.
+- **Rationale:** Balances and positions are derived from `orders` (A6). Editing or deleting an order would rewrite the financial history.
+- **Status:** Approved (2026-12-07). Additional protection.
+
+#### D21 — One execution price per MARKET order
+- **Decision:** The price used to validate a MARKET order is the same price stored on it: the latest price at validation time.
+- **Rationale:** The availability check and the record cannot disagree about what the order costs.
+- **Status:** Approved (2026-12-07). Additional protection.
+
+#### D22 — Precomputed values match the derivation (conditional)
+- **Decision:** If step 1.3 decides to store precomputed values (balances, reservations, positions), they must always equal the values derived from `orders`. This applies only if such values are stored.
+- **Status:** Approved (2026-12-07). Additional protection.
+
+#### D23 — Read-after-write
+- **Decision:** Once an order submission or cancellation is confirmed, the next portfolio read reflects it.
+- **Rationale:** It makes the challenge's "se tiene que actualizar el listado de posiciones" verifiable.
+- **Status:** Approved (2026-12-07). Additional protection.
+
+#### D24 — Consistent portfolio reads
+- **Decision:** A portfolio read reflects each operation entirely or not at all. It never shows part of an operation, such as cash debited without the matching holding.
+- **Status:** Approved (2026-12-07). Additional protection.
+
+#### D25 — Per-user serializability
+- **Decision:** The outcome of concurrent operations of the same user (submissions and cancellations) equals the outcome of some sequential execution of those operations.
+- **Rationale:** It formalizes D13 and D19. It also covers races between a cancellation and a new order, and between a buy and a sell.
+- **Status:** Approved (2026-12-07). Additional protection.
+
+#### D26 — Financial independence between users
+- **Decision:** The financial outcome of a user's operation depends only on that user's orders and on market data, never on other users' operations. This sets no constraint on technical contention.
+- **Status:** Approved (2026-12-07). Additional protection.
+
+#### D27 — Rounding mode
+- **Decision:** Response values are rounded to 2 decimals using HALF_UP.
+- **Rationale:** Values are rounded once, only for presentation (D16), so the cumulative bias that HALF_EVEN corrects does not arise. HALF_UP is also what readers expect.
+- **Status:** Approved (2026-12-07).
+
+#### D28 — Meaning of exact arithmetic
+- **Decision:** Every reported value equals the mathematically exact result, rounded once (D27). This covers divisions that do not terminate, such as the average cost and the return. The required intermediate precision is decided in step 1.3.
+- **Rationale:** D16 cannot be met literally for non-terminating divisions. This makes it verifiable.
+- **Status:** Approved (2026-12-07).
+
+#### D29 — Scope of the invariants
+- **Decision:**
+  - The invariants are guaranteed for operations the system performs (order submissions and cancellations).
+  - Historical data is not assumed to satisfy them.
+  - Violations found in existing data are documented (`DB#`) and handled by D5, D30 and D31.
+- **Status:** Approved (2026-12-07).
+
+#### D30 — Operations on inconsistent historical data
+- **Decision:** An operation may improve or maintain a pre-existing financial inconsistency (D31). It may not worsen it, may not create a new one, and must respect every other domain rule.
+  - **Reduces:** a BUY reduces available cash. A SELL reduces the available shares of its instrument. A `NEW` order reduces the balance it reserves. A cancellation reduces nothing.
+  - **Refused:** an operation that would leave below zero an available balance that it reduces. This covers both worsening an existing negative balance and creating a new one.
+  - **Allowed:** an operation that increases, or leaves unchanged, a balance that is already negative. For example, a BUY may increase a negative holding if the cash is available, and a cancellation may reduce an excessive reservation.
+- **Rationale:** Pre-existing inconsistencies must not block the operations that would correct them.
+- **Status:** Approved (2026-12-07). Refines D19.
+
+#### D31 — Financial inconsistency vs. partial valuation
+- **Decision:**
+  - A user is in **financial inconsistency** when their available cash is negative, or the available shares of any instrument are negative.
+  - This covers negative cash balances, negative holdings and reservations that exceed the balance or holding they reserve. Cash is included because it is modeled as an instrument `[C]`.
+  - The portfolio signals two independent conditions:
+    - **Financial inconsistency**, as defined above.
+    - **Partial valuation:** a listed position has no latest price (D6).
+  - Instruments with a holding ≤ 0 remain excluded from the list (D5).
+  - The exact response contract is defined in the portfolio feature spec.
+- **Rationale:** D29 and D30 guarantee that new operations do not create inconsistencies, so any inconsistency comes from historical data and must be visible rather than silently hidden.
+- **Status:** Approved (2026-12-07). Refines D5 and D6.
+
+#### D32 — Submission identity is independent of content
+- **Decision:**
+  - Retries are recognized by a submission identity, not by the order's content.
+  - Two orders with identical content and different identities are processed independently.
+  - Reusing an identity with different content never creates a second order. The response in that case is decided in Q1.
+- **Status:** Approved (2026-12-07). Refines D17 and narrows Q1.
 
 ## 2. Assumptions
 
@@ -156,7 +236,7 @@ The statement describes `database.sql` as "un modelo funcional que sirve tal com
 
 | Id | Observation | Impact |
 |---|---|---|
-| DB1 | The seed yields a negative holding: user 1 has `FILLED` BUY 20 and `FILLED` SELL 30 of instrument 31. | The holding is inconsistent; it is handled by D5. |
+| DB1 | The seed yields a negative holding: user 1 has `FILLED` BUY 20 and `FILLED` SELL 30 of instrument 31. | The holding is inconsistent; it is handled by D5, D30 and D31. |
 | DB2 | The seed contains a `FILLED` LIMIT order (instrument 31, user 1), although new LIMIT orders are always `NEW`. | Accepted as history (A4). |
 | DB3 | Some instruments of type `ACCIONES` have no `marketdata` rows (ids 3 and 10). The `MONEDA` instrument has none either. | Handled by D6 and D10. Valuing cash must not depend on `marketdata`. |
 | DB4 | Some `marketdata` rows have NULL `open`, `high` and `low`. | Not used by any requirement; noted for data quality. |
@@ -178,6 +258,6 @@ These do not block the requirements. They are decided in the Clarify step of the
 
 | Id | Question | Recommendation |
 |---|---|---|
-| Q1 | Idempotency (D17): how is a retry identified? What happens when a retry carries the same identity but different content, and what does a retry return? | The client supplies an idempotency identifier. A retry with different content is refused. A retry returns the original result. |
+| Q1 | Idempotency (D17, D32): how is the submission identity supplied? What is the response when an identity is reused with different content? What does a retry return? | The client supplies the identity. Reuse with different content is refused. A retry returns the original result. |
 | Q2 | Cancellation (D12): there is no authentication. Must a cancel request identify the user, and be refused when the order belongs to someone else? | Yes. |
 | Q3 | Input limits: limit prices with more than 2 decimals, and quantities, prices or amounts outside the storable ranges (DB8, DB9). | Treat them as invalid requests (D8). The exact limits are fixed in the plan. |
