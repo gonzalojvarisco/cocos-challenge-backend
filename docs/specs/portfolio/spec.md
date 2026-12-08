@@ -1,6 +1,6 @@
 # Portfolio — Specification
 
-- **Status:** Approved (2026-12-08). Specify and Clarify completed; Q7 to Q14 resolved (section 8). Next step: Plan, which needs approval to start.
+- **Status:** Approved (2026-12-08). Specify and Clarify completed; Q7 to Q14 resolved (section 8). Implemented (`09ebbfd`); Verify completed ([portfolio-review.md](../../audits/portfolio-review.md)).
 - **Feature:** read a user's portfolio.
 - **Requirements:** FR-1.1 to FR-1.9, NFR-4, NFR-9 ([requirements.md](../../requirements.md)).
 - **Invariants:** INV-P1, INV-P3 to INV-P6, INV-B3, INV-B4, INV-N1, INV-N4 ([domain/invariants.md](../../domain/invariants.md)).

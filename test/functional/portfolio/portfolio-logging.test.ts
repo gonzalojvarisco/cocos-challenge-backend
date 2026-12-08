@@ -104,6 +104,9 @@ describe('portfolio logs (ADR 0008)', () => {
   });
 
   it('AC-PF-27: the 500 of an unrepresentable value is logged with its type only, no value', async () => {
+    // The first value the presenter refuses here is the cash balance
+    // (−214748364678525163.53), not the market value: see the AC-PF-27 case of
+    // portfolio-precision.test.ts and the presenter unit test.
     const account = await createAccount(fixtures.db);
     const stock = await account.stock();
     await account.buy(stock, 2147483647, '99999999.99');

@@ -76,7 +76,12 @@ describe('rounding of the return (D27, D28, D34)', () => {
 });
 
 describe('JSON number check (ADR 0002, Q14)', () => {
-  it('AC-PF-27: a market value of 214748364678525163.53 is refused with a generic 500', async () => {
+  it('AC-PF-27: an unrepresentable value (here the cash balance, −214748364678525163.53) is refused with a generic 500', async () => {
+    // The market value is 214748364678525163.53, as in AC-PF-27, but without a CASH_IN
+    // the cash balance is its opposite: totalValue is 0 and passes, and cashBalance is
+    // the first value the presenter refuses. The refusal of the market value itself is
+    // verified in test/unit/http/presenters/portfolio-presenter.test.ts ("throws instead
+    // of emitting a market value that a JSON number cannot represent (AC-PF-27)").
     const account = await createAccount(fixtures.db);
     const stock = await account.stock();
     await account.buy(stock, 2147483647, '99999999.99');

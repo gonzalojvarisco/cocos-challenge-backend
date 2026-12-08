@@ -1,6 +1,6 @@
 # Portfolio — Technical plan
 
-- **Status:** Approved (2026-12-08), including T1–T9 and the precisions on transaction binding, queries, units, transactional tests, Foundation findings and commits. Next step: Implement, which needs approval to start.
+- **Status:** Approved (2026-12-08), including T1–T9 and the precisions on transaction binding, queries, units, transactional tests, Foundation findings and commits. Implemented in commits 1 to 4 (`dfe3607`, `d37f45b`, `09534b5`, `09ebbfd`); Verify completed ([portfolio-review.md](../../audits/portfolio-review.md)).
 - **Baseline:** commit `1f7e2d6`; [spec.md](spec.md) (Approved).
 - **Scope:** how the approved specification is built. Rules are referenced by id (`D#`, `A#`, `INV-*`, `AC-PF-*`) and not restated.
 
