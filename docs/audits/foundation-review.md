@@ -1,0 +1,107 @@
+# Foundation technical review
+
+- **Date:** 2026-12-07
+- **Reviewed state:** `main` at `f91b687` (end of Phase 1 — Foundation).
+- **Status:** Blocking findings resolved before Phase 2; deferred findings are tracked below.
+
+This document is the single source of the review's findings. Other documents point here instead of repeating them. A deferred finding is checked in the step its "Resolution" column names, and its status is updated here when it is resolved.
+
+## Scope and method
+
+**In scope:** source code, configuration, tests and documentation of Phase 1:
+- architecture: dependency direction, separation of responsibilities, dependency injection, conformance to the ADRs;
+- security: applicable OWASP Top 10 and OWASP API Security Top 10 risks, input validation, SQL injection, sensitive data and secrets, error handling and logging, Express, PostgreSQL and Docker configuration, supply chain, resource limits;
+- code quality, persistence, testing, configuration and DevOps.
+
+**Out of scope:** business features not implemented yet, and the approved scope exclusions (for example, authentication, out of scope by the challenge).
+
+**Method:** reading the real code, then reproducing every suspected defect before reporting it, on a scratch copy of the repository and on temporary containers:
+- error logging through `pino` with real `DrizzleQueryError`s raised by PostgreSQL 17;
+- Express error mapping with a malformed percent-encoded route parameter;
+- the ESLint layer rules, with probe files importing forbidden modules from every layer;
+- the handling of `timestamp` columns by Drizzle and raw `pg` under a non-UTC process time zone.
+
+Severity scale: Critical, High, Medium, Low, Informational.
+
+## Findings
+
+### Resolved before Phase 2
+
+| Id | Category | Severity | Location (before the fix) | Evidence | Impact | Status |
+|---|---|---|---|---|---|---|
+| SEC-01 | Security, logging | High | `src/http/middlewares/error-handler.ts`, `src/infrastructure/logging/logger.ts` | A failed query raises `DrizzleQueryError`, whose message is `Failed query: <sql>\nparams: <values>`. The error handler logged it with pino's default serializer: the parameters (`-123.45`, `jane@example.test`) appeared in `message`, `stack` and `params`. pino also copies `err.message` into the log message when a call passes an error without a message. Redaction did not apply: the values are not under an `email` key. | Financial and personal data in the logs, against ADR 0008 (OWASP A09). Certain on the first unexpected database error; it also affects the 503 of ADR 0005, whose error carries the database error as its cause. | Resolved in `671fa3d`; end-to-end tests in `af43a38` |
+| ERR-01 | Error handling | Medium | `src/http/middlewares/error-handler.ts` | `GET /users/%E0%A4%A/portfolio`: Express raises a `URIError` with status 400; the API answered `500 internal-error` and logged an error. Unlisted body parser errors (`request.aborted`, `request.size.invalid`) did the same. | Client errors reported as server failures, against the error contract; noisy error logs. Every route with a parameter is exposed. | Resolved in `e68e21a` |
+| PERS-01 | Persistence | Medium | `src/infrastructure/persistence/database.ts` | The `pg.Pool` had no `'error'` listener. When the server terminates an idle pooled connection, the pool emits `'error'` and Node.js throws it as an uncaught exception. | The whole process crashes on a database restart or a network error. | Resolved in `18ee7fc` |
+| ARCH-01 | Architecture | Low | `eslint.config.js` | Probe imports: the domain, application and infrastructure restrictions rejected all 12 forbidden imports, but `src/http` could import `infrastructure`, while ADR 0001 sets `http → application → domain`. | A controller could use a repository directly, bypassing the use cases, without any check failing. | Resolved in `9fb8ef0` |
+| TEST-01 | Testing | Medium | `test/functional/http/error-handling.test.ts` | Every test used a silent logger; no test checked the logging policy of ADR 0008. | SEC-01 went unnoticed. | Resolved in `af43a38` |
+| OPS-01 | DevOps | Low | `docker-compose.yml` | The database and the API were published on all interfaces, and the database has fixed development credentials. | Anyone on the local network could reach the development database. Brought forward from Phase 3 at the reviewer's request. | Resolved in `4af9422` |
+| TEST-03 | Testing | Low | `test/functional/http/error-handling.test.ts` | The test for an invalid inbound request id only checked that the value changed. | A malformed replacement id would pass. Resolved together with TEST-01. | Resolved in `e68e21a` |
+
+**Resolution decisions:**
+
+- **SEC-01:**
+  - Errors are serialized with an allowlist (`src/infrastructure/logging/error-serializer.ts`), registered for the `err` and `error` keys. It keeps only:
+    - `type`;
+    - `code` (SQLSTATE, Node.js or application code) and `constraint`, when they have the shape of an identifier;
+    - the stack frames;
+    - the `cause` chain, with the same rules, at most 5 levels, with cycle detection.
+  - It drops every message, except an `ApplicationError` message, whose text must be static. It also drops SQL, parameters, database details and any other property.
+  - The stack header (the error's `name: message`, possibly several lines) is cut structurally before keeping frame lines, so a message can never pass as a frame. A stack that does not start with that header is dropped entirely.
+  - Shape checks bound identifiers but are not the safety guarantee; the guarantee is that free text is never read.
+  - A pino hook gives a fixed message (`error`) to calls that pass an error without one.
+  - The serializer never throws, even with throwing getters.
+- **ERR-01:**
+  - Only recognized client errors become 4xx:
+    - body parser errors whose `type` and `status` both match a fixed table: `malformed-json`, `payload-too-large`, `unsupported-encoding`, `request-aborted`, `invalid-content-length`;
+    - `URIError` with status 400 (`malformed-url`).
+  - A `status` property alone is never trusted.
+  - Client errors carry no `detail`: parser and router messages may echo request content.
+- **PERS-01:** `createDatabase` takes the logger and registers `pool.on('error')`, which logs the serialized error as a warning; the pool discards the failed client by itself.
+- **ARCH-01:** a lint block forbids `src/http` from importing `infrastructure`, `pg` and `drizzle-orm`. An automated test runs the real ESLint configuration on forbidden and allowed imports for every layer.
+- **TEST-01 and TEST-03:** the logging policy is tested on the real application logger, written to memory. The regenerated request id must be a UUID v4.
+- **OPS-01:** Compose publishes both ports on `127.0.0.1` only.
+
+### Deferred
+
+| Id | Category | Severity | Location | Evidence and impact | Resolution | Status |
+|---|---|---|---|---|---|---|
+| PERS-02 | Persistence | Medium | `src/infrastructure/persistence/database.ts`, `src/main.ts` | The pool has no `connectionTimeoutMillis` (default: wait forever): when it is exhausted, requests hang instead of receiving the retryable 503 of ADR 0005, and shutdown can wait until SIGKILL. No `idle_in_transaction_session_timeout` releases a user lock if a transaction is left open. | Plan of `TransactionRunner` (first financial-write feature): set the timeouts and map pool waits to 503. | Deferred |
+| PERS-03 | Persistence | Low | `src/infrastructure/persistence/database.ts` (`pool` exposed), `schema.ts` (`datetime`) | Verified with `TZ=America/Argentina/Buenos_Aires`: Drizzle writes and reads `timestamp` as UTC (D35, A2), but a raw `pool.query` reads it 3 hours off. | First repository: read timestamps only through Drizzle, or stop exposing `pool`. | Deferred |
+| VAL-02 | Validation | Low | `src/http/validation.ts` | When the whole body is invalid (not an object), the field error has `path: ""`. | First endpoint with a body: use an explicit root marker. | Deferred |
+| TEST-02 | Testing | Low | `test/integration/persistence/migrations.test.ts` | The Drizzle-versus-database check covers columns, types and nullability, not checks, uniques, foreign keys or indexes: a constraint changed in `schema.ts` without its migration goes unnoticed. | Before the first new migration (ADR 0007): compare constraint and index names too. | Deferred |
+| API-01 | API | Informational | `src/http/middlewares/error-handler.ts` | The retryable 503 sends no `Retry-After` (RFC 9110). | Plan of `TransactionRunner`: decide. | Deferred |
+| PERS-04 | Persistence | Informational | ADR 0005 (lock timeout) | `SET LOCAL lock_timeout` takes no bind parameters; `SELECT set_config('lock_timeout', $1, true)` avoids `sql.raw`. | Plan of `TransactionRunner`. | Deferred |
+| VAL-01 | Validation | Informational | `src/http/validation.ts` | `z.object` silently drops unknown fields. | Specify of each feature: decide per endpoint whether to reject them (`z.strictObject`), for example for orders. | Deferred |
+| SEC-02 | Security | Low | `docker-compose.yml` | The API and the migrations use the PostgreSQL superuser. | Phase 3: an application role with minimal privileges, separate from the migration role. | Deferred |
+| OPS-02 | DevOps | Low | `Dockerfile`, `tsconfig.build.json` | Source maps are generated but not enabled, so production stacks point into `dist/`. | Phase 3: `--enable-source-maps`. | Deferred |
+| ERR-02 | Logging | Low | `src/http/middlewares/request-context.ts` | The access log listens only to `'finish'`: a request aborted by the client is not logged. | Phase 3: also listen to `'close'`. | Deferred |
+| OPS-03 | DevOps | Informational | `src/main.ts`, `Dockerfile` | No health check for the API, and it starts without checking the database. | Phase 3. | Deferred |
+| OPS-04 | DevOps | Informational | `docker-compose.yml` | `migrate` and `api` build the same image twice. | Phase 3. | Deferred |
+| Q-01 | Code quality | Informational | `src/application/errors/application-errors.ts` | The four subclasses repeat an identical constructor; a public base constructor would allow empty classes. No action required. | Phase 3, optional. | Deferred |
+
+The Phase 3 tasks recorded before this review (development dependency advisories, type declarations in the production image, pinning the Docker base images) stay in [architecture.md, section 14](../architecture.md#14-dependencies).
+
+### Reviewed without findings
+
+- **Dependency direction:** enforced by lint and now tested; manual dependency injection in a single composition root; no speculative abstractions.
+- **SQL injection:** Drizzle parameterizes every query; no SQL is built from strings in `src`.
+- **Secrets:** configuration errors name variables, never values (tested); `.env` is ignored by Git and Docker; only local development credentials exist.
+- **Express:** `x-powered-by` disabled; a 10 KB JSON limit with `strict`; asynchronous errors reach the error handler (tested); query strings are never logged.
+- **TypeScript:** no `any`; full `strict` configuration.
+- **Resources:** clients and pools are released in `finally`; shutdown closes the HTTP server, then the pool.
+- **Migrations:** the ADR 0003 checklist and the ADR 0006 constraints were verified in practice.
+- **Supply chain:** exact versions, committed lockfile, `npm ci`, install scripts blocked.
+- **Docker:** non-root user, production dependencies only, multi-stage build.
+- **Denial of service:** body size limit and Node.js default timeouts. There is no rate limiting, which is consistent with a challenge without authentication (out of scope), so it is not reported as a defect.
+
+## Verification after the fixes
+
+- `npm run verify`: type check, lint, format check, 131 tests in 11 files (unit, integration, functional) and build: all pass.
+- **Regression proof:** with the new tests kept and only the fixes reverted (logger serializers and hook, previous error handler, pool listener, previous lint configuration), 20 tests fail and the terminated pool connection escapes as an uncaught exception (`terminating connection due to administrator command`). With the fixes, all pass.
+- **Reproductions from the review, now as tests:**
+  - real PostgreSQL errors through the real error handler log `DrizzleQueryError`, `DatabaseError`, `23514` and `orders_price_check`, and never the parameters, SQL or row data (`test/functional/http/database-error-logging.test.ts`);
+  - a malformed route parameter answers `400 malformed-url` and logs no error (`test/functional/http/error-handling.test.ts`, `request-logging.test.ts`);
+  - every forbidden import is rejected and every allowed one passes, for all four layers (`test/unit/architecture/layer-imports.test.ts`).
+- **Docker Compose** from an empty volume: `db` healthy, `migrate` exits 0, `api` answers; both ports are published on `127.0.0.1` only.
+- **Each fix commit on its own,** checked out in a clean clone: `npm run verify` passes at `671fa3d` (65 tests), `e68e21a` (81), `18ee7fc` (82), `9fb8ef0` (123) and `af43a38` (131). At `4af9422`, `docker compose config` resolves both published ports to `127.0.0.1`.
+- **Logged metadata,** inspected on a real log line: class names, application codes and SQLSTATEs (`lock-timeout`, `23514`), constraint names (`orders_price_check`), static `ApplicationError` messages, and stack frames that hold only code paths and function names. No `ApplicationError` is raised in `src` yet; the CLAUDE.md convention requires their messages to be static.

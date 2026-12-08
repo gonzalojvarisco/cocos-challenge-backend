@@ -49,3 +49,10 @@ Option A.
 
 - Logs are JSON on stdout, which suits Docker.
 - Diagnosing a financial problem relies on the order ids and the database, not on the logs.
+
+## Implementation note (Foundation review, 2026-12-07)
+
+The decision is unchanged; this note records how its rule "never logged" is enforced for errors (finding SEC-01 in [the Foundation review](../audits/foundation-review.md)):
+- Errors are serialized with an allowlist: type, identifier-shaped `code` and `constraint`, stack frames and the `cause` chain. Messages are dropped, except those of `ApplicationError`, which must be static. SQL, query parameters, database details and any other property are dropped too.
+- A logger hook gives a fixed message to calls that pass an error without one, because pino would otherwise use the error message.
+- Errors are logged under the `err` key.

@@ -151,6 +151,7 @@ ADR 0002 (Accepted). In short:
 | Error type | Examples | HTTP (proposed convention) |
 |---|---|---|
 | Validation | zod failure | 400 |
+| Malformed request | Malformed JSON, oversized body, unsupported charset, malformed URL (only the recognized parser and router errors) | 400, 413 or 415, without `detail` |
 | Invalid request (business) | `MONEDA` instrument, zero shares, MARKET without price | 422 |
 | Not found | Unknown user, instrument or order | 404 |
 | Conflict | Cancelling a non-`NEW` order; identity reuse with different content (Q1) | 409 |
@@ -165,7 +166,7 @@ ADR 0008 (Accepted). In short:
 - **Library:** `pino`, writing JSON to stdout.
 - **Request id:** from `X-Request-Id`, or generated.
 - **Per request:** one log line with method, route pattern, status, duration and error code.
-- **Unexpected errors:** logged with their stack.
+- **Unexpected errors:** logged with their stack frames, through an allowlist serializer that drops messages, SQL and query parameters (ADR 0008, implementation note).
 - **Never logged:** bodies, query strings, financial data (amounts, prices, quantities, balances, positions, returns) and personal data.
 
 ## 10. Configuration
@@ -272,5 +273,6 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 | Q1–Q3 | Idempotency contract, cancellation ownership, input limits (Q3 includes the precision constraints of ADR 0002 and ADR 0006) | Clarify of each feature |
 | Phase 3 hardening tasks | Development dependency advisories, type declarations in the production image, pinning the Docker base images (section 14) | Phase 3 |
 | ADR 0007 | Final idempotency table design | Order-submission plan, after Q1 |
+| Foundation review | Deferred findings, each with the step that resolves it | [docs/audits/foundation-review.md](audits/foundation-review.md) |
 
 Q4 and Q5 were resolved as D33 and D34.

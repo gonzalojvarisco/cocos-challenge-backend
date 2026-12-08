@@ -21,7 +21,7 @@ Compose starts three services:
 2. `migrate`: applies the Drizzle migrations in `database/migrations`, then exits.
 3. `api`: starts once the migrations succeed, on `http://localhost:3000`.
 
-To change the host ports, set `API_PORT` or `DB_PORT`. To start again from an empty database, run `docker compose down -v`.
+Both ports are published on `127.0.0.1` only. To change them, set `API_PORT` or `DB_PORT`. To start again from an empty database, run `docker compose down -v`.
 
 ## Run locally
 
