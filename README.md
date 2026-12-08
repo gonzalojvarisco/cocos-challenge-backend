@@ -2,7 +2,7 @@
 
 REST API for the Cocos backend challenge: portfolio, asset search, and order submission and cancellation.
 
-> **Status:** project scaffolding only (step 1.4). No business endpoints exist yet; every route answers `404` in the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details format.
+> **Status:** in development. The portfolio endpoint is available; asset search and orders are not implemented yet. Errors use the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details format.
 
 ## Prerequisites
 
@@ -62,6 +62,45 @@ Step 1.4 was verified on 2026-12-07 with:
 The move to PostgreSQL 18 was verified on 2026-12-08 with PostgreSQL **18.7** (`postgres:18`, `18.7-1.pgdg13+5`), the same minor version as the provided Neon database. Node.js, npm, Alpine and Docker were the versions above.
 
 The `node:24-alpine` and `postgres:18` tags follow the latest minor release of each major version. The npm packages are pinned exactly in `package-lock.json`.
+
+## API
+
+### `GET /users/{userId}/portfolio`
+
+A user's portfolio: total account value, cash balance, reserved and available cash, and the positions held, each with quantity, market value and total return. The contract and the rules are in [docs/specs/portfolio/spec.md](docs/specs/portfolio/spec.md).
+
+```sh
+curl http://localhost:3000/users/7/portfolio
+```
+
+```json
+{
+  "userId": 7,
+  "totalValue": 1100,
+  "cashBalance": 500,
+  "reservedCash": 0,
+  "availableCash": 500,
+  "positions": [
+    {
+      "instrumentId": 12,
+      "ticker": "ABC",
+      "name": "ABC S.A.",
+      "quantity": 5,
+      "marketValue": 600,
+      "totalReturnPercent": 20
+    }
+  ],
+  "partialValuation": false,
+  "financialInconsistency": false
+}
+```
+
+- Amounts are in ARS, exact to the cent. `totalReturnPercent` is a percentage (`20` means 20%), rounded once to 2 decimals.
+- `marketValue` and `totalReturnPercent` are `null` when the instrument has no latest price; `partialValuation` is then `true`.
+- `financialInconsistency` is `true` when historical data leaves negative available cash or available shares.
+- `userId` must be an integer from 1 to 2147483647 in canonical form. Otherwise: `400 validation-failed`. An unknown user: `404 user-not-found`. The query string is ignored.
+
+The example's values are illustrative: they depend on the data in the database.
 
 ## Configuration
 

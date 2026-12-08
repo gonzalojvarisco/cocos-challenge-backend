@@ -177,7 +177,7 @@ New files. The layout follows architecture §2; differences are listed in sectio
    2. `orders.findByUserInChronologicalOrder(userId)`.
    3. `deriveAccountState(orders)`. It runs inside the transaction because the next queries depend on its result.
    4. `instruments.findByIds(held)`, where `held` is the instruments with holding > 0. Skipped when empty.
-   5. `marketData.findLatestCloses(listed)`, where `listed` is the held instruments that are not the cash instrument. Skipped when empty.
+   5. `marketData.findLatestCloses(listed)`, where `listed` is the held instruments that are not the cash instrument. Skipped when empty. The use case then gives every id in `listed` an explicit entry: the close the repository returned, kept as it is, or `null` when the repository returned none (an instrument without `marketdata` rows). Only the requested ids get an entry. The repository contract is unchanged: instruments without rows are still absent from its result.
    6. Return the state, instruments and closes: domain values only, no repository.
 2. Outside the transaction, `valuePortfolio(state, instruments, closes)`, so the connection is not held during valuation.
 
@@ -203,6 +203,7 @@ A held instrument missing from `findByIds` cannot happen (foreign key `orders_in
 - **State:** cash balance and reserved cash (`Money`); per instrument: holding and reserved shares (`bigint`), average cost (`Fraction` or none). Instruments appear only if an order touched their holding or reservations.
 - **Valuation per listed position:** market value = `price.multiply(holding)` (`Money`, exact). Cost basis = average cost × holding (`Fraction`, > 0 by D37). Return = (market value − cost basis) / cost basis × 100 (`Fraction`, exact; D1, D28).
 - `valuePortfolio` treats a listed position without an average cost as an invariant breach and throws `DomainError`. D37 makes it unreachable; the check keeps ADR 0002's premise explicit.
+- **Internal contract of `closes` (implementation note, 2026-12-08).** `valuePortfolio` requires an explicit entry in `closes` for every listed position. `null` means no price (D6), and NULL, zero and negative closes keep meaning no price (D33, D38). A missing key means the price was never looked up, so it throws `DomainError('listed position has no price lookup')`. A divergence between the instruments the use case prices and those `valuePortfolio` lists therefore fails the request, instead of reporting a position as unpriced. The cash instrument and holdings ≤ 0 need no entry. No functional decision and no part of the HTTP contract changes.
 - **Totals:** total value = cash balance + Σ the market values that exist (D4); available cash = cash balance − reserved cash (D3). `partialValuation` and `financialInconsistency` are computed independently (INV-P6).
 - **Reuse:** `deriveAccountState`, `detectFinancialInconsistency`, `latestPrice` and the repositories are what order submission and cancellation need. Nothing specific to them is built now: no `evaluateOrder`, no `Order` entity, no write methods, no `TransactionRunner`.
 

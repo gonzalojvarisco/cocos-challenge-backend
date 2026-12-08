@@ -35,7 +35,11 @@ const INSTRUMENTS: readonly Instrument[] = [
   stock(THIRD_ID),
 ];
 
-/** Latest closes by instrument id; `null` is a stored NULL close. */
+/**
+ * Latest closes by instrument id. `null` is a stored NULL close, or an
+ * instrument without `marketdata` rows: the use case gives each listed
+ * instrument an explicit entry.
+ */
 function closes(entries: Record<number, string | null>): ReadonlyMap<number, Money | null> {
   return new Map(
     Object.entries(entries).map(([id, close]) => [
@@ -202,7 +206,7 @@ describe('valuePortfolio: listed positions (D5, D39, INV-P5)', () => {
         sell(10, '10.00'),
         buy(5, '10.00', { instrumentId: OTHER_ID }),
       ],
-      { [STOCK_ID]: '50.00' },
+      { [STOCK_ID]: '50.00', [OTHER_ID]: '10.00' },
     );
     expect(portfolio.positions.map((position) => position.instrumentId)).toEqual([OTHER_ID]);
   });
@@ -267,7 +271,8 @@ describe('valuePortfolio: listed positions (D5, D39, INV-P5)', () => {
 
 describe('valuePortfolio: missing prices (D6, D33, D38)', () => {
   it('AC-PF-09: a position without marketdata has null value and return, is excluded from the total, and makes the valuation partial', () => {
-    const portfolio = value([cashIn(1000), buy(5, '100.00')]);
+    // Without rows, the use case gives the instrument an explicit null entry.
+    const portfolio = value([cashIn(1000), buy(5, '100.00')], { [STOCK_ID]: null });
     expectPosition(onlyPosition(portfolio), {
       quantity: 5n,
       marketValue: null,
@@ -296,7 +301,7 @@ describe('valuePortfolio: missing prices (D6, D33, D38)', () => {
   it('values the positions that have a price and flags the one that does not', () => {
     const portfolio = value(
       [cashIn(1000), buy(5, '100.00'), buy(2, '10.00', { instrumentId: OTHER_ID })],
-      { [OTHER_ID]: '15.00' },
+      { [STOCK_ID]: null, [OTHER_ID]: '15.00' },
     );
     expect(portfolio.positions.map((position) => position.marketValue?.cents ?? null)).toEqual([
       null,
@@ -309,12 +314,15 @@ describe('valuePortfolio: missing prices (D6, D33, D38)', () => {
 
 describe('valuePortfolio: independent indicators (INV-P6)', () => {
   it('AC-PF-30: both indicators can be set at once', () => {
-    const portfolio = value([
-      cashIn(1000),
-      buy(5, '100.00'),
-      buy(20, '1.00', { instrumentId: OTHER_ID }),
-      sell(30, '1.00', { instrumentId: OTHER_ID }),
-    ]);
+    const portfolio = value(
+      [
+        cashIn(1000),
+        buy(5, '100.00'),
+        buy(20, '1.00', { instrumentId: OTHER_ID }),
+        sell(30, '1.00', { instrumentId: OTHER_ID }),
+      ],
+      { [STOCK_ID]: null },
+    );
     expect(portfolio.partialValuation).toBe(true);
     expect(portfolio.financialInconsistency).toBe(true);
   });
@@ -325,7 +333,7 @@ describe('valuePortfolio: independent indicators (INV-P6)', () => {
   });
 
   it('sets partial valuation alone', () => {
-    const portfolio = value([cashIn(1000), buy(5, '100.00')]);
+    const portfolio = value([cashIn(1000), buy(5, '100.00')], { [STOCK_ID]: null });
     expect([portfolio.partialValuation, portfolio.financialInconsistency]).toEqual([true, false]);
   });
 });
@@ -359,6 +367,27 @@ describe('valuePortfolio: invariants and purity', () => {
     ).toThrow(new DomainError('held instrument is missing'));
   });
 
+  it('fails, instead of reporting it as unpriced, when a listed position has no entry in closes', () => {
+    // An absent key means the price was never looked up; an explicit null means no price.
+    expect(() =>
+      value([cashIn(1000), buy(5, '100.00'), buy(2, '10.00', { instrumentId: OTHER_ID })], {
+        [OTHER_ID]: '15.00',
+      }),
+    ).toThrow(new DomainError('listed position has no price lookup'));
+  });
+
+  it('requires no entry for the cash instrument or for holdings ≤ 0', () => {
+    const portfolio = value([
+      cashIn(1000),
+      buy(10, '1.00', { instrumentId: CASH_ID }), // cash instrument held (D39)
+      buy(5, '10.00'),
+      sell(5, '11.00'), // holding 0
+      sell(3, '10.00', { instrumentId: OTHER_ID }), // holding −3
+    ]);
+    expect(portfolio.positions).toEqual([]);
+    expect(portfolio.partialValuation).toBe(false);
+  });
+
   it('fails when a listed position has no average cost, which D37 makes unreachable', () => {
     const state: AccountState = {
       cashBalance: Money.fromCents(0n),
@@ -372,7 +401,7 @@ describe('valuePortfolio: invariants and purity', () => {
 
   it('AC-PF-23: the same input gives the same portfolio', () => {
     const orders = [cashIn(1000), buy(3, '10.01'), buy(2, '7.00', { instrumentId: OTHER_ID })];
-    const latest = { [STOCK_ID]: '10.02' };
+    const latest = { [STOCK_ID]: '10.02', [OTHER_ID]: null };
     expect(value(orders, latest)).toEqual(value(orders, latest));
   });
 

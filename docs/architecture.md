@@ -39,24 +39,26 @@ src/
     account/         account-state.ts (cash, reservations, holdings, cost basis),
                      financial-consistency.ts
     portfolio/       value-portfolio.ts
-    instrument/      instrument.ts
+    instrument/      instrument.ts, latest-price.ts
   application/
     ports/           user-repository.ts, instrument-repository.ts, market-data-repository.ts,
                      order-repository.ts, order-submission-repository.ts,
-                     transaction-runner.ts, clock.ts
+                     read-transaction-runner.ts, transaction-runner.ts, clock.ts
     use-cases/       get-portfolio.ts, search-instruments.ts, submit-order.ts, cancel-order.ts
     errors/          application-errors.ts
   infrastructure/
     config/          env.ts
     logging/         logger.ts
     clock/           system-clock.ts
-    persistence/     client.ts, schema.ts, drizzle-transaction-runner.ts, migrate.ts,
-                     repositories/
+    persistence/     database.ts, schema.ts, migrator.ts, drizzle-read-transaction-runner.ts,
+                     drizzle-transaction-runner.ts,
+                     repositories/ (transaction-binding.ts, drizzle-*-repository.ts)
   http/
     app.ts           Express app factory (receives the use cases)
     routes/  controllers/  schemas/  presenters/  middlewares/
   composition-root.ts
   main.ts
+  migrate.ts         entry point of the one-off migration run
 database/
   database.sql       baseline (immutable)
   migrations/        Drizzle Kit output
@@ -73,12 +75,13 @@ test/
 |---|---|---|---|
 | `Money`, `Quantity`, `Fraction` | Immutable classes | Exact arithmetic (ADR 0002) | INV-N1–INV-N4 |
 | `Order` | Entity class | Structural validity at creation; the `NEW → CANCELLED` transition through `cancel()`; immutability otherwise | INV-O1–INV-O6 |
-| `Instrument` | Read-only type | Identification and type (`MONEDA` or not) | INV-O3 |
+| `Instrument`, `isCashInstrument(instrument)` | Read-only type; pure function | Identification and type; the cash instrument is the one whose type is exactly `MONEDA` (D39) | INV-O3, INV-P5 |
+| `latestPrice(close)` | Pure function | The latest `close` is a price only if it is positive (D33, D38) | INV-P5, INV-P6 |
 | `deriveAccountState(orders)` | Pure function | Folds the orders chronologically into the cash balance, reservations, holdings and weighted average cost (A6, D2, D3, D37) | INV-B3, INV-B4, INV-B5, INV-P1 |
 | `quantityFromAmount(amount, price)` | Pure function | floor(amount / price) | INV-M2, INV-N2 |
 | `evaluateOrder(intent, state)` | Pure function | Decides `FILLED`, `NEW` or `REJECTED`, using the D30 "reduces" rule | INV-B1, INV-B2, INV-B6, INV-O4 |
 | `detectFinancialInconsistency(state)` | Pure function | D31 | INV-P6 |
-| `valuePortfolio(state, prices)` | Pure function | Positions, total value, return, partial valuation (D1, D4–D6, D38, D39) | INV-P5, INV-P6 |
+| `valuePortfolio(state, instruments, closes)` | Pure function | Positions, total value, return, partial valuation (D1, D4–D6, D38, D39) | INV-P5, INV-P6 |
 
 A `REJECTED` decision is an outcome, not an error: it is returned as a value and persisted.
 
@@ -86,10 +89,12 @@ A `REJECTED` decision is an outcome, not an error: it is returned as a value and
 
 | Use case | Ports used | Transaction |
 |---|---|---|
-| `GetPortfolio` | `UserRepository`, `OrderRepository`, `InstrumentRepository`, `MarketDataRepository` | One `REPEATABLE READ READ ONLY` transaction shared by all its queries, without a user lock (ADR 0005 §4) |
+| `GetPortfolio` | `ReadTransactionRunner`, which provides `UserRepository`, `OrderRepository`, `InstrumentRepository` and `MarketDataRepository` bound to the transaction | One `REPEATABLE READ READ ONLY` transaction shared by all its queries, without a user lock (ADR 0005 §4) |
 | `SearchInstruments` | `InstrumentRepository` | None |
 | `SubmitOrder` | `TransactionRunner` (which provides the transactional repositories), `Clock` | Per-user lock |
 | `CancelOrder` | `OrderRepository`, `TransactionRunner` | Per-user lock |
+
+`ReadTransactionRunner.runReadOnly(work)` (`application/ports/read-transaction-runner.ts`) is the only way to read the portfolio. Its implementation, `DrizzleReadTransactionRunner`, creates the repositories inside the transaction, bound to it through a `TransactionBinding` that is closed when the transaction ends; no repository is bound to the general client (portfolio plan, T1).
 
 `TransactionRunner.runForUser(userId, work)` is the only way to perform a financial write. `TransactionRunner` is an application port (`application/ports/transaction-runner.ts`). Its implementation, `DrizzleTransactionRunner`, lives in `infrastructure/persistence/` and is injected by the composition root. Inside it, the user's lock comes first, and every query, validation and write that follows shares that same transaction. The application states that the work must be serialized per user; the infrastructure decides how (ADR 0005 §1).
 
@@ -265,6 +270,7 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 - **Development dependency advisories:** re-evaluate the 11 moderate advisories in the table above.
 - **Type declarations in the production image:** `@types/pg` and `@types/node` are installed by `npm ci --omit=dev`, because `drizzle-orm` declares `@types/pg` as an optional peer dependency. They contain no executable code. Accepted for now; review whether to keep them.
 - **Docker base images:** `node:24-alpine` and `postgres:18` follow the latest minor release of each major version. For reproducibility, evaluate pinning them to exact versions or digests. Step 1.4 was verified with Node.js 24.23.0 and PostgreSQL 17.12, and the PostgreSQL 18 alignment with 18.7 (README, "Verified environment").
+- **Wording of ADR 0006 on index use (recorded by the portfolio plan, T5):** ADR 0006 states that the composite index `orders (userid, datetime, id)` serves the filter and the order "with no sort step", and that the index of `UNIQUE (instrumentid, date)` serves the latest-price lookup. The queries are written so that PostgreSQL *can* use those indexes; whether it does, and whether it avoids a sort, is the planner's decision. Reword the ADR as a design intent, not a guarantee. Documentation only: no code or schema change.
 
 ## 15. Invariant coverage
 
@@ -275,7 +281,7 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 | INV-B1–INV-B6, INV-M1–INV-M4 | `evaluateOrder` and `deriveAccountState`, inside the per-user transaction |
 | INV-P1, INV-P5, INV-P6 | `deriveAccountState`, `valuePortfolio`, `detectFinancialInconsistency` |
 | INV-P2 | Not applicable: no precomputed state (ADR 0004) |
-| INV-P3, INV-P4 | Responses sent after commit; portfolio reads from one read-only snapshot (ADR 0005 §4) |
+| INV-P3, INV-P4 | Responses sent after commit; portfolio reads from one read-only snapshot through `ReadTransactionRunner` (ADR 0005 §4) |
 | INV-A1–INV-A3, INV-I5 | `TransactionRunner` with the per-user lock (ADR 0005) |
 | INV-I1–INV-I4 | `order_submissions` inside the same transaction (ADR 0007, pending Q1) |
 | INV-N1–INV-N4 | The exact-arithmetic module and the rounding function (ADR 0002) |
@@ -285,7 +291,7 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 | Id | Item | Where it is resolved |
 |---|---|---|
 | Q1–Q3 | Idempotency contract, cancellation ownership, input limits (Q3 includes the precision constraints of ADR 0002 and ADR 0006) | Clarify of each feature |
-| Phase 3 hardening tasks | Development dependency advisories, type declarations in the production image, pinning the Docker base images (section 14) | Phase 3 |
+| Phase 3 hardening tasks | Development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use (section 14) | Phase 3 |
 | Neon migration | Q6 (console access), inspection immediately before migrating, backup and recovery including the migration history, pending migrations, then verifying the API against Neon (ADR 0003). Inspection of 2026-12-08: [docs/audits/neon-inspection.md](audits/neon-inspection.md) | Phase 3 |
 | ADR 0007 | Final idempotency table design | Order-submission plan, after Q1 |
 | Foundation review | Deferred findings, each with the step that resolves it | [docs/audits/foundation-review.md](audits/foundation-review.md) |

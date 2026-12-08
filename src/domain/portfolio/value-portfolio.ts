@@ -36,9 +36,12 @@ const HUNDRED = Fraction.of(100n);
  * Values the account (D1, D4–D6, D38, D39, INV-P5, INV-P6).
  *
  * A position is listed for each instrument with holding > 0 that is not the
- * cash instrument. `instruments` must contain those instruments; `closes` holds
- * the `close` of each one's most recent `marketdata` row, absent when it has
- * none. Nothing is rounded: rounding belongs to the presenter (ADR 0002).
+ * cash instrument. `instruments` must contain those instruments. `closes` must
+ * hold an explicit entry for each of them: the `close` of its most recent
+ * `marketdata` row, or `null` when it has none. A missing entry means the price
+ * was never looked up, so it throws instead of reporting the position as
+ * unpriced. The cash instrument and holdings ≤ 0 need no entry. Nothing is
+ * rounded: rounding belongs to the presenter (ADR 0002).
  */
 export function valuePortfolio(
   state: AccountState,
@@ -59,6 +62,10 @@ export function valuePortfolio(
       throw new DomainError('listed position has no average cost');
     }
 
+    if (!closes.has(instrumentId)) {
+      throw new DomainError('listed position has no price lookup');
+    }
+    // NULL, zero and negative closes mean no price (D33, D38).
     const price = latestPrice(closes.get(instrumentId) ?? null);
     const marketValue = price === null ? null : price.multiply(balance.holding);
     positions.push({

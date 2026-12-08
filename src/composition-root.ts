@@ -1,8 +1,11 @@
 import type { Express } from 'express';
 import type { Logger } from 'pino';
+import { GetPortfolio } from './application/use-cases/get-portfolio.js';
 import { createApp } from './http/app.js';
+import { portfolioRouter } from './http/routes/portfolio-routes.js';
 import type { AppConfig } from './infrastructure/config/env.js';
 import { createDatabase } from './infrastructure/persistence/database.js';
+import { DrizzleReadTransactionRunner } from './infrastructure/persistence/drizzle-read-transaction-runner.js';
 
 export interface Application {
   readonly app: Express;
@@ -19,7 +22,9 @@ export function buildApplication(config: AppConfig, logger: Logger): Application
     poolMax: config.dbPoolMax,
     logger,
   });
-  const app = createApp({ logger, routers: [] });
+  // Repositories are created only inside each read transaction (portfolio plan, T1).
+  const getPortfolio = new GetPortfolio(new DrizzleReadTransactionRunner(database.db));
+  const app = createApp({ logger, routers: [portfolioRouter(getPortfolio)] });
 
   return {
     app,
