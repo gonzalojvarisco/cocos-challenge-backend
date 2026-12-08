@@ -271,6 +271,7 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 - **Type declarations in the production image:** `@types/pg` and `@types/node` are installed by `npm ci --omit=dev`, because `drizzle-orm` declares `@types/pg` as an optional peer dependency. They contain no executable code. Accepted for now; review whether to keep them.
 - **Docker base images:** `node:24-alpine` and `postgres:18` follow the latest minor release of each major version. For reproducibility, evaluate pinning them to exact versions or digests. Step 1.4 was verified with Node.js 24.23.0 and PostgreSQL 17.12, and the PostgreSQL 18 alignment with 18.7 (README, "Verified environment").
 - **Wording of ADR 0006 on index use (recorded by the portfolio plan, T5):** ADR 0006 states that the composite index `orders (userid, datetime, id)` serves the filter and the order "with no sort step", and that the index of `UNIQUE (instrumentid, date)` serves the latest-price lookup. The queries are written so that PostgreSQL *can* use those indexes; whether it does, and whether it avoids a sort, is the planner's decision. Reword the ADR as a design intent, not a guarantee. Documentation only: no code or schema change.
+- **Portfolio review findings (recorded in the portfolio Verify step):** PF-02 (`Cache-Control` on financial responses) and the `marketdata.close` part of PF-01 (`NaN` in `CHECK` constraints, with D38). Evidence, correction and status: [docs/audits/portfolio-review.md](audits/portfolio-review.md).
 
 ## 15. Invariant coverage
 
@@ -295,5 +296,6 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 | Neon migration | Q6 (console access), inspection immediately before migrating, backup and recovery including the migration history, pending migrations, then verifying the API against Neon (ADR 0003). Inspection of 2026-12-08: [docs/audits/neon-inspection.md](audits/neon-inspection.md) | Phase 3 |
 | ADR 0007 | Final idempotency table design | Order-submission plan, after Q1 |
 | Foundation review | Deferred findings, each with the step that resolves it | [docs/audits/foundation-review.md](audits/foundation-review.md) |
+| Portfolio review | Deferred findings: PF-01 (order submission; `marketdata.close` in Phase 3) and PF-02 (Phase 3) | [docs/audits/portfolio-review.md](audits/portfolio-review.md) |
 
 Q4 and Q5 were resolved as D33 and D34.
