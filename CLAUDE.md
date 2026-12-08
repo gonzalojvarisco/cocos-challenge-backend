@@ -15,7 +15,8 @@ This file evolves with the project. Update it as each step is approved.
 Pending:
 - ADR 0007 final design, after Q1.
 - Q1–Q3, resolved in the Clarify step of the features they affect.
-- Review of the development dependency advisories accepted in step 1.4 (`docs/architecture.md`, section 14), in Phase 3.
+- Deferred findings of the Foundation review (`docs/audits/foundation-review.md`), each in the step it names.
+- Phase 3 tasks in `docs/architecture.md`, section 14: development dependency advisories, type declarations in the production image, pinning the Docker base images.
 
 ## Documents
 
@@ -30,6 +31,7 @@ Consult each document only when it is relevant to the current task; do not load 
 | `docs/architecture.md` | Layers, source layout, flows and cross-cutting concerns; summarizes the ADRs | Keep it in sync with the ADRs. |
 | `docs/specs/<feature>/spec.md` | Feature specification, including its Clarify outcomes | Created in the Specify step. |
 | `docs/specs/<feature>/plan.md` | Technical plan, with the task breakdown inside it (no separate `tasks.md`) | Created in the Plan step. |
+| `docs/audits/<review>.md` | Technical reviews: scope, findings with evidence and severity, resolution decisions, status and verification | Single source of each review's findings. Update a finding's status when it is resolved. |
 | `docs/adr/NNNN-<title>.md` | Relevant architectural decisions and significant schema changes, with alternatives and trade-offs | Not required for every migration. |
 | `database/database.sql` | Original schema and seed: the baseline | **Never modify, overwrite or delete.** |
 | `database/migrations/` | Schema changes, managed with Drizzle Kit | Never edit an applied migration; add a new one. |
@@ -87,7 +89,7 @@ Pragmatic hexagonal architecture, combining functional programming with selectiv
   - `test/{unit,integration,functional,support}`
 
   The details are in `docs/architecture.md`.
-- Dependencies point inward: the domain and the application never depend on Express, Drizzle, `pg` or zod. An ESLint import rule enforces it.
+- Dependencies point inward: the domain and the application never depend on Express, Drizzle, `pg` or zod, and `http` never imports `infrastructure`. An ESLint import rule enforces it; `test/unit/architecture` proves the rule.
 - Dependency injection is manual, wired in a single composition root. Do not add a DI container.
 - Apply SOLID where it adds value; do not force patterns.
 - **Financial writes** (order submission, cancellation) go only through `TransactionRunner.runForUser`. It locks the user first, and every read, validation and write shares that transaction (ADR 0005). `TransactionRunner` is an application port; its Drizzle implementation lives in infrastructure.
@@ -138,6 +140,8 @@ Database tests start one PostgreSQL container per Vitest project (`test/support/
 - **Imports:** ESM; relative imports end in `.js` (`NodeNext`). Type-only imports use `import type` (`verbatimModuleSyntax`).
 - **Configuration:** read environment variables only through `loadConfig` (`src/infrastructure/config/env.ts`), validated with zod. Config errors name the variable, never its value.
 - **HTTP input:** validate with `parseRequest(schema, input)` (`src/http/validation.ts`); it produces a `400 validation-failed`.
+- **Logging errors:** always under the `err` key with a static message: `logger.error({ err }, 'unexpected error')`. Error serialization keeps only an allowlist (ADR 0008).
+- **Error messages:** `ApplicationError` messages are static: never interpolate request values, financial or personal data, or infrastructure messages. They reach clients (4xx `detail`) and the logs.
 - **Errors:** use cases throw the `ApplicationError` subclasses (`src/application/errors`); the error middleware maps them to Problem Details (`422`, `404`, `409`, `503`). Every problem has a stable kebab-case `code`. Unknown errors become a generic `500` with no internal detail.
 - **Tests:** `test/unit` (no database), `test/integration` (infrastructure against PostgreSQL), `test/functional` (HTTP with Supertest), `test/support` (shared helpers). Database tests never read the seed: they truncate the data tables (`truncateDataTables`) and create their own data.
 - **Migrations:** change `src/infrastructure/persistence/schema.ts`, then `npm run db:generate -- --name <name>`. Review the SQL, and keep foreign key and constraint names explicit (ADR 0006).
