@@ -56,5 +56,13 @@ export default defineConfig(
     files: ['src/infrastructure/**/*.ts'],
     rules: restrictImports(['**/http/**', 'express'], 'Infrastructure'),
   },
+  {
+    // Input adapters reach persistence only through the application (audit ARCH-01).
+    files: ['src/http/**/*.ts'],
+    rules: restrictImports(
+      ['**/infrastructure/**', 'pg', 'drizzle-orm', 'drizzle-orm/*'],
+      'The HTTP layer',
+    ),
+  },
   prettier,
 );
