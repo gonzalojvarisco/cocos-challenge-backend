@@ -88,7 +88,7 @@ ALTER TABLE marketdata
 | Change | Justification | Compatibility with the original data |
 |---|---|---|
 | `NOT NULL` on `instrumentid` and `date` | A1 picks the most recent row by `date`. In PostgreSQL, `ORDER BY date DESC` puts NULLs **first** by default, so a row with a NULL date would be taken as the latest. | All 126 seed rows have both values. |
-| `UNIQUE (instrumentid, date)` | Two rows for the same instrument and date would make "the most recent row" ambiguous (A1). Its index also serves the latest-price lookup, scanned backwards on `date`. A NULL `close` in the latest row means no price (D33); `close` stays nullable. | No duplicate (`instrumentid`, `date`) pairs in the seed. |
+| `UNIQUE (instrumentid, date)` | Two rows for the same instrument and date would make "the most recent row" ambiguous (A1). Its index also serves the latest-price lookup, scanned backwards on `date`. A NULL, zero or negative `close` in the latest row means no price (D33, D38); `close` stays nullable and unconstrained. | No duplicate (`instrumentid`, `date`) pairs in the seed. |
 
 ### Identifier sequences
 

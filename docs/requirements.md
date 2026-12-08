@@ -37,9 +37,9 @@ Pending items are marked as such and must be approved before they are specified.
 | Holding | Shares of an instrument derived from the user's `FILLED` BUY and SELL orders `[C][A6]`. |
 | Reserved shares | Σ size of the user's `NEW` SELL orders for that instrument `[D3]`. |
 | Available shares | Holding − reserved shares `[D3]`. |
-| Latest price | `close` of the instrument's most recent market data entry `[C][A1]`. |
-| Average cost | Weighted average cost of the current position `[D2]`. |
-| Position | An instrument whose holding is > 0 `[D5]`. |
+| Latest price | `close` of the instrument's most recent market data entry. If that `close` is NULL, zero or negative, the instrument has no price `[C][A1][D33][D38]`. |
+| Average cost | Weighted average cost of the current position `[D2][D37]`. |
+| Position | An instrument other than the cash instrument whose holding is > 0 `[D5][D39]`. |
 | Execution price | Latest price for MARKET orders; the limit price for LIMIT orders `[C][D7]`. |
 | Financial inconsistency | Available cash < 0, or available shares < 0 for any instrument. It only arises from historical data `[D31]`. |
 | Submission identity | What recognizes a retry of the same order submission. It is independent of the order's content `[D32]`. How it is supplied is open (Q1). |

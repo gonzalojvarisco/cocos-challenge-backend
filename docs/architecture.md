@@ -74,11 +74,11 @@ test/
 | `Money`, `Quantity`, `Fraction` | Immutable classes | Exact arithmetic (ADR 0002) | INV-N1–INV-N4 |
 | `Order` | Entity class | Structural validity at creation; the `NEW → CANCELLED` transition through `cancel()`; immutability otherwise | INV-O1–INV-O6 |
 | `Instrument` | Read-only type | Identification and type (`MONEDA` or not) | INV-O3 |
-| `deriveAccountState(orders)` | Pure function | Folds the orders chronologically into the cash balance, reservations, holdings and weighted average cost (A6, D2, D3) | INV-B3, INV-B4, INV-B5, INV-P1 |
+| `deriveAccountState(orders)` | Pure function | Folds the orders chronologically into the cash balance, reservations, holdings and weighted average cost (A6, D2, D3, D37) | INV-B3, INV-B4, INV-B5, INV-P1 |
 | `quantityFromAmount(amount, price)` | Pure function | floor(amount / price) | INV-M2, INV-N2 |
 | `evaluateOrder(intent, state)` | Pure function | Decides `FILLED`, `NEW` or `REJECTED`, using the D30 "reduces" rule | INV-B1, INV-B2, INV-B6, INV-O4 |
 | `detectFinancialInconsistency(state)` | Pure function | D31 | INV-P6 |
-| `valuePortfolio(state, prices)` | Pure function | Positions, total value, return, partial valuation (D1, D4–D6) | INV-P5, INV-P6 |
+| `valuePortfolio(state, prices)` | Pure function | Positions, total value, return, partial valuation (D1, D4–D6, D38, D39) | INV-P5, INV-P6 |
 
 A `REJECTED` decision is an outcome, not an error: it is returned as a value and persisted.
 

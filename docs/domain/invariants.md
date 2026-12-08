@@ -70,7 +70,7 @@ Each invariant is checked at one of these test levels:
 | INV-P2 | **Conditional:** if precomputed values are stored, they always equal the values derived from `orders`. | Protection | D22 | Functional (reconciliation) |
 | INV-P3 | Once an operation is confirmed, the next portfolio read reflects it. | Protection | C, D23 | Functional |
 | INV-P4 | A portfolio read reflects each operation entirely or not at all. | Protection | D24 | Concurrency |
-| INV-P5 | An instrument is listed if and only if its Holding is > 0. Total value = CashBalance + Σ market value of listed positions that have a latest price. | Decision | D4, D5 | Unit |
+| INV-P5 | An instrument other than the cash instrument is listed if and only if its Holding is > 0; the cash instrument is never listed. Total value = CashBalance + Σ market value of listed positions that have a latest price. | Decision | D4, D5, D39 | Unit |
 | INV-P6 | The partial-valuation indicator is set if and only if a listed position has no latest price. The financial-inconsistency indicator is set if and only if the user is in financial inconsistency. The two indicators are independent of each other. | Decision | D6, D31 | Unit, Functional |
 
 ## 6. Atomicity, concurrency and idempotency

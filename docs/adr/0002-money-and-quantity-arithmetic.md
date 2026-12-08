@@ -1,8 +1,8 @@
 # ADR 0002 — Money and quantity arithmetic
 
-- **Status:** Accepted (2026-12-07): option A
+- **Status:** Accepted (2026-12-07): option A. Implementation note on the JSON number check added (2026-12-08, Q14).
 - **Date:** 2026-12-07
-- **Related:** D7, D16, D27, D28, D34, INV-N1–INV-N4, DB8, DB9, Q3
+- **Related:** D7, D16, D27, D28, D34, INV-N1–INV-N4, DB8, DB9, Q3, Q14
 
 ## Context
 
@@ -37,7 +37,7 @@ Option A, encapsulated in `src/domain/shared/`. No other layer performs monetary
   - the denominator is a `bigint` greater than 0;
   - the sign is carried by the numerator;
   - numerator and denominator are reduced by their greatest common divisor at construction;
-  - a zero denominator, including division by a zero fraction, throws a domain error. The domain never asks for it: cost bases are > 0 for listed positions (INV-P5).
+  - a zero denominator, including division by a zero fraction, throws a domain error. The domain never asks for it: cost bases are > 0 for listed positions (INV-P5, D37).
 
 - **`Money`:** an immutable class holding `bigint` cents. It provides `add`, `subtract`, `multiply(quantity)`, comparisons and parsing from a decimal string with at most 2 decimals.
 - **`Quantity`:** a positive integer, held as `bigint` in arithmetic.
@@ -54,6 +54,13 @@ Option A, encapsulated in `src/domain/shared/`. No other layer performs monetary
   - **The effective guarantee is a check, not a threshold.** Before emitting a value, the presenter converts its exact decimal string to `number`, formats it back to 2 decimals, and compares the two. If they differ, the value is **not** emitted. The response fails with an internal error that is logged; nothing is silently rounded.
   - **Conservative reference limit:** any decimal with at most 15 significant digits is guaranteed to survive that conversion, so with 2 decimals every absolute value below 10^13 passes. This is a **conservative** bound used for documentation and test design, not an exact limit of JavaScript. Some larger values also convert exactly, and the check decides each case.
   - With the bounds of Q3 and DB9, realistic values stay far below the conservative limit.
+- **Implementation note (2026-12-08): the JSON number check (Q14).** It makes the check precise; it relaxes nothing.
+  - **Monetary values and percentages** (at most 2 decimals): the exact decimal string `s` is emitted only if both hold:
+    1. the JSON text produced for `Number(s)` equals the canonical form of `s` (no trailing fractional zeros, no exponent, `0` instead of `-0`): a client reading the text as a decimal receives the exact value;
+    2. `Number(s)` formatted to 2 decimals equals `s`: a client reading it as a double and formatting it to 2 decimals also receives it.
+  - Neither condition requires an exact binary value: 0.10 passes. Each condition alone accepts a value the other refuses: 1234567890123456.75 passes condition 2 but is serialized as `1234567890123456.8`; 1234567890123456.80 passes condition 1 but not condition 2.
+  - **Integers** (quantities and ids): emitted only within ±`Number.MAX_SAFE_INTEGER` (2^53 − 1). Beyond it, neighboring integers decode to the same double.
+  - The 15 significant digits remain a conservative guarantee, not a limit: every such value passes both conditions; above it, the check decides each case.
 - **Persistence precision:** values are written to `NUMERIC(10, 2)` already validated to at most 2 decimals and within range (Q3). PostgreSQL silently rounds excess decimals, so validating before persisting is mandatory (ADR 0006).
 
 ## Why option A over B (decimal.js)
@@ -86,6 +93,6 @@ Option B would have required relaxing D28 to a tolerance.
   - very large values;
   - parsing and formatting round trips: inputs with more than 2 decimals are rejected, and so are non-finite numbers and exponent notation;
   - floor(amount / price) with exact multiples (0.30 / 0.10 = 3);
-  - the JSON precision check: values below the conservative limit pass, and a value whose conversion is not exact is refused;
+  - the JSON precision check: values below the conservative limit pass; a value that fails either condition of the implementation note is refused (both counterexamples); integers beyond `Number.MAX_SAFE_INTEGER` are refused;
   - the worked example above.
 - **Scale:** if Q3 or a schema change ever allows more than 2 decimals, the scale of `Money` must change. That is a localized change, since the type is encapsulated.

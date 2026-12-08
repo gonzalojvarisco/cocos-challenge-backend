@@ -233,6 +233,33 @@ These are domain-level decisions taken in step 1.3. Technical decisions are reco
   - Clients retry with the same submission identity (D32), so a retry cannot duplicate an order.
 - **Status:** Approved (2026-12-07). See ADR 0005.
 
+### Portfolio decisions
+
+These decisions come from the Clarify step of the portfolio feature ([specs/portfolio/spec.md](specs/portfolio/spec.md)). The contract decisions of that feature (Q7, Q8, Q10, Q12) are recorded in the spec itself.
+
+#### D37 — Average cost after a non-positive holding
+- **Decision:**
+  - While an instrument's holding is ≤ 0, there is no open long position, and no average cost applies.
+  - A `FILLED` BUY that turns the holding from ≤ 0 to > 0 opens a position: the resulting shares take that BUY's price as their average cost.
+  - Later BUYs, while the holding is > 0, use the weighted average of D2.
+  - SELLs never change the average cost. A SELL that leaves the holding ≤ 0 closes the position.
+  - Short selling is not supported: a negative holding is an inconsistency of historical data (D5, D31), not a short position.
+- **Rationale:** D2 covers a holding that reaches zero, not one below zero. Applied to a negative holding, the D2 formula yields averages that are negative, zero or above any price paid, and divides by zero when a BUY brings the holding exactly to zero. Histories that never go below zero give the same result as D2. It also guarantees a cost basis > 0 for every listed position, which ADR 0002 relies on. Worked examples: portfolio spec, section 3.
+- **Status:** Approved (2026-12-08). Refines D2.
+
+#### D38 — A zero or negative latest close means no price
+- **Decision:** If the most recent `marketdata` row of an instrument has a `close` that is NULL, zero or negative, the instrument has no price available. Older rows are not used as a fallback. The consequences of a missing price apply equally to the portfolio (D6) and to order submission (D10).
+- **Rationale:** `marketdata.close` has no `CHECK` constraint (ADR 0006). A zero or negative price would produce absurd valuations, and a MARKET order at that price would violate `orders_price_check` or divide by zero when converting an amount. A `CHECK` constraint on `close` may be evaluated in Phase 3.
+- **Status:** Approved (2026-12-08). Refines A1 and D33.
+
+#### D39 — The cash instrument is not a position
+- **Decision:**
+  - The `MONEDA` instrument is never listed among the portfolio positions, so cash is never counted twice in the total account value: it is counted through the cash balance (D4). Orders on that instrument affect the cash balance as A6 states.
+  - The financial-inconsistency check (D31) applies unchanged, including the available-shares balance of the `MONEDA` instrument. For example, a historical SELL on it without a holding sets the indicator.
+  - **Limitation:** a positive holding of the `MONEDA` instrument, which only a historical BUY on it can create, is neither listed nor flagged, because D31 only flags negative balances. Its effect on the cash balance follows A6.
+- **Rationale:** Under A6, `CASH_IN` and `CASH_OUT` change the cash balance, not a holding, so the cash instrument can only have a holding through historical BUY or SELL orders on it, which D8 forbids for new orders. Not listing it is a presentation rule; it must not hide those anomalies from D31.
+- **Status:** Approved (2026-12-08).
+
 ## 2. Assumptions
 
 | Id | Assumption | Status |
@@ -296,3 +323,11 @@ These do not block the requirements. Each is decided in the Clarify step of the 
 | Q4 | Latest `marketdata` row with a NULL `close`: is there no price, or is the latest non-null `close` used? | **Resolved (2026-12-07): D33.** |
 | Q5 | HALF_UP for negative values: are ties rounded away from zero? | **Resolved (2026-12-07): D34.** |
 | Q6 | Neon console access for the provided instance (A7): is it available, and does it allow creating branches or restore points? Pending confirmation. | Resolve before migrating Neon in Phase 3. It decides the backup and recovery strategy (ADR 0003). |
+| Q7 | Portfolio: endpoint path. | **Resolved (2026-12-08):** `GET /users/{userId}/portfolio` (portfolio spec). |
+| Q8 | Portfolio: response fields beyond the statement. | **Resolved (2026-12-08):** adds `cashBalance` and `reservedCash`; no average cost or available quantity per position (portfolio spec). |
+| Q9 | Portfolio: is the cash instrument listed among the positions? | **Resolved (2026-12-08): D39.** |
+| Q10 | Portfolio: order of the positions. | **Resolved (2026-12-08):** `instrumentId` ascending (portfolio spec). |
+| Q11 | Average cost after a holding below zero (historical data, DB1). | **Resolved (2026-12-08): D37.** |
+| Q12 | Portfolio: format and range of `userId`. | **Resolved (2026-12-08):** canonical decimal, 1 to 2147483647 (portfolio spec). |
+| Q13 | Latest `close` equal to zero or negative. | **Resolved (2026-12-08): D38.** |
+| Q14 | Criterion for emitting a value as an exact JSON number (ADR 0002). | **Resolved (2026-12-08):** ADR 0002, implementation note on the JSON number check. |
