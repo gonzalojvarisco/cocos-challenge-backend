@@ -1,12 +1,12 @@
 # ADR 0003 — Persistence and migrations
 
-- **Status:** Accepted (2026-12-07). The procedure was verified in practice in step 1.4; see the checklist. Amended (2026-12-08): empty and pre-initialized databases follow different paths (procedure step 4, and "Pre-initialized databases").
+- **Status:** Accepted (2026-12-07). The procedure was verified in practice in step 1.4; see the checklist. Amended (2026-12-08): empty and pre-initialized databases follow different paths (procedure step 4, and "Pre-initialized databases"). Amended (2026-12-08): development and tests move to PostgreSQL 18, the version of the provided Neon database (finding N1); see "Re-verification on PostgreSQL 18".
 - **Date:** 2026-12-07
 - **Related:** NFR-8, DB6, A7, Q6, CLAUDE.md (immutable files)
 
 ## Context
 
-- **Stack:** PostgreSQL 17, accessed with `pg` and Drizzle ORM. Migrations with Drizzle Kit (agreed).
+- **Stack:** PostgreSQL, accessed with `pg` and Drizzle ORM. Migrations with Drizzle Kit (agreed). The major version was 17 until 2026-12-08, and is now 18, the version of the provided Neon database.
 - **Baseline:** `database/database.sql` creates the tables and inserts seed data. It must never be modified.
 - **Column names:** the baseline stores camelCase columns in lowercase (DB6).
 - **Migration history:** Drizzle Kit needs a snapshot of the current schema to generate correct diffs, and applied migrations must never be edited.
@@ -60,6 +60,20 @@ Research done on 2026-12-07 against the documentation, then checked in practice 
 
 The checks that can run without Compose stay as permanent integration tests in `test/integration/persistence/migrations.test.ts`.
 
+**Re-verification on PostgreSQL 18** (2026-12-08). The step 1.4 checklist above is the record for PostgreSQL 17 and stays unchanged.
+- **Reason:** the provided Neon database runs PostgreSQL 18.7 (finding N1 of [docs/audits/neon-inspection.md](../audits/neon-inspection.md)). Development and tests move to the same major version, so the migrations are verified on the version they will run on.
+- **Version used:** PostgreSQL **18.7** (`postgres:18`, `18.7-1.pgdg13+5`), the same minor version as Neon.
+- **Data directory:** PostgreSQL 18 images keep data in `/var/lib/postgresql/18/docker` and declare their volume at `/var/lib/postgresql`. Their entrypoint refuses to start if it finds data, or a mount, at the old `/var/lib/postgresql/data`. Compose therefore mounts a new volume, `postgres-data`, at `/var/lib/postgresql`. Any PostgreSQL 17 volume (`db-data`) is left untouched and is never deleted automatically, not even by `docker compose down -v`, which only removes the volumes the Compose file declares.
+- **Migrations:** unchanged. `generate` still reports no changes.
+
+Applicable items of the checklist, all passing on PostgreSQL 18.7:
+- [x] **From scratch:** in Testcontainers (`npm run verify`) and in Compose, from a new, empty volume: `database.sql` runs once, `migrate` exits 0, and the API starts.
+- [x] **Repeated runs:** running `migrate` again is a no-op; the history keeps three entries, with the hashes of `0000` to `0002`. Recreating from scratch a second time yields the same schema (integration test).
+- [x] **Persistence:** after recreating the containers (`down` without `-v`, then `up`), PostgreSQL skips initialization, and a fingerprint of data, history, constraints and indexes is identical.
+- [x] **Development and test consistency:** the `pg_dump --schema-only` (18.7) of the Compose database and of a database built with the test procedure are identical, ignoring the random `\restrict` token that `pg_dump` adds to each dump.
+- [x] **Sequences:** ahead of `max(id)` after the baseline and after the migrations (integration test, and the inspection script on the Compose database).
+- [x] **Inspection script:** on the migrated Compose database, the version verdict is `OK` and no item has a problem verdict.
+
 ## Pre-initialized databases
 
 Added 2026-12-08. It applies to the Neon instance provided by the challenge, which already holds the tables and data of `database.sql` (A7).
@@ -87,7 +101,7 @@ On a database built only from `database.sql`, the history is empty: the migrator
 | R4 | Schema drift: the instance differs from `database.sql` (types, nullability, extra objects, constraints or indexes with our names). | Inspection sections 3 to 6. | Not observed: no drift, no extra objects. |
 | R5 | Privileges: the role may be unable to create the `drizzle` schema, alter tables it does not own, or use the sequences. | Inspection sections 2, 7 and 8. | Not observed: the privileges are enough. `CREATE SCHEMA` was not executed (read-only). |
 | R6 | External resource, assumed exclusive but not confirmed (A7). There are no down migrations, and `0001` and `0002` change what the database accepts. | Backup and recovery before applying, including the migration history. Console access is pending (Q6). | Open: A7 unconfirmed, Q6 pending. |
-| R7 | Neon operation: TLS, autosuspend and cold starts, connection limits, a server version other than the one used in development and tests. The provided connection string uses Neon's connection pooler, so whether migrations can run through it, or need a direct connection, is still open. The migrator runs some statements outside its transaction. | Inspection section 1 reports the version. The inspection works through the pooler, because it runs entirely in one transaction. The rest is checked in Phase 3 against Neon's documentation. | Open. Version: Neon runs 18.7, development and tests use 17; alignment approved (N1). Connection: deferred to Phase 3 (N2). |
+| R7 | Neon operation: TLS, autosuspend and cold starts, connection limits, a server version other than the one used in development and tests. The provided connection string uses Neon's connection pooler, so whether migrations can run through it, or need a direct connection, is still open. The migrator runs some statements outside its transaction. | Inspection section 1 reports the version. The inspection works through the pooler, because it runs entirely in one transaction. The rest is checked in Phase 3 against Neon's documentation. | Open. Version: mitigated; development and tests use PostgreSQL 18.7, the same as Neon (N1 resolved). Connection: deferred to Phase 3 (N2). |
 
 **Inspection script:** `scripts/db/inspect-existing-database.sql`.
 - **Read-only:** one `READ ONLY` transaction that is rolled back, with statement and lock timeouts. The script stops if the session is not read-only. Sequences are read from `pg_sequences`; `nextval()` and `setval()` are never called.

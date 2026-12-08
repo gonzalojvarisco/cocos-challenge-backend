@@ -38,7 +38,7 @@ This document is the single source of the inspection's results and findings. ADR
 
 | Id | Finding | Severity | Decision (2026-12-08) | Status |
 |---|---|---|---|---|
-| N1 | Neon runs PostgreSQL 18.7, while Docker Compose, Testcontainers and the ADR 0003 verification used PostgreSQL 17. The migrations were not verified on 18. | Medium | Align development and testing with PostgreSQL 18 before Phase 2. | Open: alignment approved, not yet verified. |
+| N1 | Neon runs PostgreSQL 18.7, while Docker Compose, Testcontainers and the ADR 0003 verification used PostgreSQL 17. The migrations were not verified on 18. | Medium | Align development and testing with PostgreSQL 18 before Phase 2. | Resolved (2026-12-08): Compose and Testcontainers run PostgreSQL 18.7, and the applicable ADR 0003 checks pass ("Re-verification on PostgreSQL 18"). |
 | N2 | The provided connection string uses Neon's pooler. Whether the migrator, which runs some statements outside its transaction, should use it or a direct connection is open. | Low | Deferred to Phase 3. Consider Neon's recommendation of a direct connection for migrations and the pooled one for the application, confirmed against its documentation then. | Deferred to Phase 3. |
 | N3 | Schema, data, sequences and privileges are compatible with migrations `0001` and `0002`, and there is no migration history. | Informational | Results accepted. | Accepted. To be confirmed by the inspection before migrating. |
 

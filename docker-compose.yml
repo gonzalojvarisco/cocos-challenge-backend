@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:17
+    image: postgres:18
     environment:
       POSTGRES_USER: cocos
       POSTGRES_PASSWORD: cocos
@@ -9,7 +9,9 @@ services:
       # Published on localhost only (audit finding OPS-01).
       - '127.0.0.1:${DB_PORT:-5432}:5432'
     volumes:
-      - db-data:/var/lib/postgresql/data
+      # PostgreSQL 18 images keep data in /var/lib/postgresql/18/docker. A new volume
+      # name leaves any PostgreSQL 17 volume (db-data) untouched (ADR 0003).
+      - postgres-data:/var/lib/postgresql
       # Baseline schema and seed, applied only when the volume is empty (ADR 0003).
       - ./database/database.sql:/docker-entrypoint-initdb.d/001-baseline.sql:ro
     healthcheck:
@@ -47,4 +49,4 @@ services:
         condition: service_completed_successfully
 
 volumes:
-  db-data:
+  postgres-data:

@@ -20,7 +20,7 @@ import {
 
 /*
  * Verifies the baseline and migration procedure (ADR 0003 checklist) and the
- * schema changes of ADR 0006 against a real PostgreSQL 17 instance.
+ * schema changes of ADR 0006 against a real PostgreSQL 18 instance.
  *
  * The scratch databases load database/database.sql on purpose: these tests
  * check the baseline itself, not business behavior.

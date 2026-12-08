@@ -3,7 +3,7 @@ import { defineConfig } from 'vitest/config';
 /*
  * Three test levels (docs/architecture.md, section 12):
  * - unit: domain and application in isolation, no database.
- * - integration: infrastructure against a PostgreSQL 17 Testcontainers instance.
+ * - integration: infrastructure against a PostgreSQL 18 Testcontainers instance.
  * - functional: the HTTP API end to end, with Supertest and the same database.
  * Database projects share one container per project run and execute serially.
  */

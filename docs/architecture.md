@@ -185,7 +185,7 @@ ADR 0008 (Accepted). In short:
   - The runtime stage installs production dependencies only (`npm ci --omit=dev`) and runs as the non-root `node` user with `node dist/main.js`.
   - `pg` is pure JavaScript, so Alpine raises no native build issues.
 - **`docker-compose.yml`:**
-  - `db`: `postgres:17`, with `database/database.sql` mounted read-only in `/docker-entrypoint-initdb.d`, a `pg_isready` healthcheck and a named volume.
+  - `db`: `postgres:18`, with `database/database.sql` mounted read-only in `/docker-entrypoint-initdb.d`, a `pg_isready` healthcheck and the named volume `postgres-data` mounted at `/var/lib/postgresql` (PostgreSQL 18 images keep data in `/var/lib/postgresql/18/docker`).
   - `migrate`: a one-off service that runs the programmatic Drizzle migrator. It depends on `db` being healthy.
   - `api`: depends on `migrate` completing successfully.
 - **Migrations:** they never run on application startup. Running them separately avoids concurrent migrations when several instances start.
@@ -194,8 +194,8 @@ ADR 0008 (Accepted). In short:
 
 | Environment | Purpose | Database | Initialization |
 |---|---|---|---|
-| Docker Compose | Local development | Empty `postgres:17` container with a named volume | `database.sql`, then migrations |
-| Testcontainers | Automated tests: isolated and reproducible | Empty `postgres:17` container per test run | `database.sql`, then migrations; tests truncate the data and create their own |
+| Docker Compose | Local development | Empty `postgres:18` container with the named volume `postgres-data` | `database.sql`, then migrations |
+| Testcontainers | Automated tests: isolated and reproducible | Empty `postgres:18` container per test run | `database.sql`, then migrations; tests truncate the data and create their own |
 | Neon | Final validation and delivery | Provided by the challenge, already initialized with `database.sql` (A7) | Migrations only, never `database.sql`; deferred to Phase 3 |
 
 - **Neon** is never used by automated tests. Its connection string (`NEON_DATABASE_URL`) lives only in `.env.neon` at the project root, which Git and the Docker build context ignore. Nothing loads it automatically: it is passed explicitly with `--env-file`. It is separate from the local `.env`.
@@ -206,8 +206,8 @@ ADR 0008 (Accepted). In short:
 | Level | Scope | Tooling | Database |
 |---|---|---|---|
 | Unit | Domain functions and entities; use cases with in-memory fakes of the ports | Vitest | None |
-| Integration | Repositories, the transaction runner, migrations, constraints | Vitest + Testcontainers | PostgreSQL 17 container |
-| Functional | HTTP API end to end: acceptance criteria (`AC-*`), concurrency and fault scenarios (`CS-*`), the required order-submission test | Vitest + Supertest + Testcontainers | PostgreSQL 17 container |
+| Integration | Repositories, the transaction runner, migrations, constraints | Vitest + Testcontainers | PostgreSQL 18 container |
+| Functional | HTTP API end to end: acceptance criteria (`AC-*`), concurrency and fault scenarios (`CS-*`), the required order-submission test | Vitest + Supertest + Testcontainers | PostgreSQL 18 container |
 
 - **Container lifecycle:** one container per test run, started in the Vitest global setup. It runs the baseline, then the migrations, and the data is truncated before each test (ADR 0003). Database tests run serially at first.
 - **Concurrency scenarios:** they launch parallel requests (`Promise.all`) over separate pool connections and assert the invariants on the final state.
@@ -264,7 +264,7 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 **Pending for Phase 3 — Hardening & Delivery (recorded at the close of Phase 1; not resolved yet):**
 - **Development dependency advisories:** re-evaluate the 11 moderate advisories in the table above.
 - **Type declarations in the production image:** `@types/pg` and `@types/node` are installed by `npm ci --omit=dev`, because `drizzle-orm` declares `@types/pg` as an optional peer dependency. They contain no executable code. Accepted for now; review whether to keep them.
-- **Docker base images:** `node:24-alpine` and `postgres:17` follow the latest minor release of each major version. For reproducibility, evaluate pinning them to exact versions or digests. Step 1.4 was verified with Node.js 24.23.0 and PostgreSQL 17.12 (README, "Verified environment").
+- **Docker base images:** `node:24-alpine` and `postgres:18` follow the latest minor release of each major version. For reproducibility, evaluate pinning them to exact versions or digests. Step 1.4 was verified with Node.js 24.23.0 and PostgreSQL 17.12, and the PostgreSQL 18 alignment with 18.7 (README, "Verified environment").
 
 ## 15. Invariant coverage
 

@@ -122,7 +122,7 @@ Whether cancellation must check the order's owner is open (Q2).
 ## 5. Technical constraints
 
 - Node.js (24 LTS) with TypeScript in strict mode, and Express for the REST API `[C]` + project decision.
-- PostgreSQL 17, accessed through Drizzle ORM. Migrations are managed with Drizzle Kit.
+- PostgreSQL 18, accessed through Drizzle ORM, the same major version as the provided Neon database (ADR 0003). Migrations are managed with Drizzle Kit.
 - Input validation with zod. Tests with Vitest, Supertest for functional API tests, and Testcontainers for tests that need a database.
 - Docker and Docker Compose for the local environment. npm as the package manager.
 - ESLint and Prettier.

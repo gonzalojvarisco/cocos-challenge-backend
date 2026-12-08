@@ -9,7 +9,7 @@
 -- the host command line.
 --
 --   docker run --rm --env-file .env.neon \
---     -v "$PWD/scripts/db:/scripts:ro" postgres:17 \
+--     -v "$PWD/scripts/db:/scripts:ro" postgres:18 \
 --     sh -c 'psql "$NEON_DATABASE_URL" -X -f /scripts/inspect-existing-database.sql'
 --
 -- In Git Bash on Windows, prefix the command with MSYS_NO_PATHCONV=1 and use
@@ -56,8 +56,8 @@ SELECT current_setting('server_version') AS server_version,
        current_setting('TimeZone') AS time_zone,
        current_setting('server_encoding') AS encoding,
        current_setting('transaction_read_only') AS read_only,
-       CASE WHEN current_setting('server_version_num')::int / 10000 = 17
-            THEN 'OK' ELSE 'REVIEW (tests run on PostgreSQL 17)' END AS verdict;
+       CASE WHEN current_setting('server_version_num')::int / 10000 = 18
+            THEN 'OK' ELSE 'REVIEW (tests run on PostgreSQL 18)' END AS verdict;
 
 -- ---------------------------------------------------------------------------
 \echo '== 2. Expected tables and privileges'

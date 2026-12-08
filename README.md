@@ -7,7 +7,7 @@ REST API for the Cocos backend challenge: portfolio, asset search, and order sub
 ## Prerequisites
 
 - Node.js 24 LTS and npm.
-- Docker with Docker Compose. Needed for the local database and for the integration and functional tests, which start PostgreSQL 17 with Testcontainers.
+- Docker with Docker Compose. Needed for the local database and for the integration and functional tests, which start PostgreSQL 18 with Testcontainers.
 
 ## Run with Docker Compose
 
@@ -17,11 +17,13 @@ docker compose up --build
 
 Compose starts three services:
 
-1. `db`: PostgreSQL 17. On an empty volume it runs `database/database.sql`, which creates the baseline schema and its seed.
+1. `db`: PostgreSQL 18. On an empty volume it runs `database/database.sql`, which creates the baseline schema and its seed.
 2. `migrate`: applies the Drizzle migrations in `database/migrations`, then exits.
 3. `api`: starts once the migrations succeed, on `http://localhost:3000`.
 
 Both ports are published on `127.0.0.1` only. To change them, set `API_PORT` or `DB_PORT`. To start again from an empty database, run `docker compose down -v`.
+
+The database is stored in the `postgres-data` volume. Before the move to PostgreSQL 18, the volume was `db-data`, holding PostgreSQL 17 data. Compose no longer uses it and never deletes it, not even with `down -v`. If you have it and no longer need it, remove it yourself with `docker volume rm cocos-challenge-backend_db-data`.
 
 ## Run locally
 
@@ -44,7 +46,7 @@ docker run --rm -v "$PWD:/app" -v cocos-node-modules:/app/node_modules -w /app \
   node:24-alpine npm run verify
 ```
 
-The first database test run pulls the `postgres:17` image, with no progress output.
+The first database test run pulls the `postgres:18` image, with no progress output.
 
 ## Verified environment
 
@@ -57,7 +59,9 @@ Step 1.4 was verified on 2026-12-07 with:
 | PostgreSQL | 17.12 (`postgres:17`) |
 | Docker Engine / Docker Compose | 29.7.2 / 5.4.0 (Docker Desktop) |
 
-The `node:24-alpine` and `postgres:17` tags follow the latest minor release of each major version. The npm packages are pinned exactly in `package-lock.json`.
+The move to PostgreSQL 18 was verified on 2026-12-08 with PostgreSQL **18.7** (`postgres:18`, `18.7-1.pgdg13+5`), the same minor version as the provided Neon database. Node.js, npm, Alpine and Docker were the versions above.
+
+The `node:24-alpine` and `postgres:18` tags follow the latest minor release of each major version. The npm packages are pinned exactly in `package-lock.json`.
 
 ## Configuration
 
