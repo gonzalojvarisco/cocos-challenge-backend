@@ -12,13 +12,13 @@ This file evolves with the project. Update it as each step is approved.
 
 **Current status:**
 - Phase 1: completed (steps 1.1 to 1.4).
-- Phase 2: in progress. Current feature: Portfolio. Specify and Clarify completed; the specification is approved (`docs/specs/portfolio/spec.md`). Next step: Plan, which needs approval to start.
+- Phase 2: in progress. Current feature: Portfolio. Specification and plan approved (`docs/specs/portfolio/spec.md`, `docs/specs/portfolio/plan.md`); Implement completed. Next step: Verify (`/engineering-review portfolio`), which needs approval to start.
 
 Pending:
 - ADR 0007 final design, after Q1.
 - Q1–Q3, resolved in the Clarify step of the features they affect.
 - Deferred findings of the Foundation review (`docs/audits/foundation-review.md`), each in the step it names.
-- Phase 3 tasks in `docs/architecture.md`, section 14: development dependency advisories, type declarations in the production image, pinning the Docker base images.
+- Phase 3 tasks in `docs/architecture.md`, section 14: development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use.
 - Neon migration in Phase 3 (ADR 0003, "Pre-initialized databases"; Q6).
 
 ## Documents
@@ -98,7 +98,7 @@ Pragmatic hexagonal architecture, combining functional programming with selectiv
 - Dependency injection is manual, wired in a single composition root. Do not add a DI container.
 - Apply SOLID where it adds value; do not force patterns.
 - **Financial writes** (order submission, cancellation) go only through `TransactionRunner.runForUser`. It locks the user first, and every read, validation and write shares that transaction (ADR 0005). `TransactionRunner` is an application port; its Drizzle implementation lives in infrastructure.
-- **Portfolio reads** run all their queries in one `REPEATABLE READ READ ONLY` transaction (ADR 0005).
+- **Portfolio reads** run all their queries in one `REPEATABLE READ READ ONLY` transaction, through `ReadTransactionRunner.runReadOnly`. Its repositories exist only inside that transaction; none is bound to the general client (ADR 0005, portfolio plan T1).
 - **Account state** is always derived from `orders` in the domain. No materialized balances, positions or reservations (ADR 0004).
 - **Money:** never use `number` for money. Use the `domain/shared` types (`bigint` cents and exact fractions) and round only in presenters (ADR 0002).
 
