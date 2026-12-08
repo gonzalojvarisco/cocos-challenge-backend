@@ -12,12 +12,13 @@ This file evolves with the project. Update it as each step is approved.
 
 **Current status:**
 - Phase 1: completed (steps 1.1 to 1.4).
-- Phase 2: in progress. Current feature: Portfolio. Specification and plan approved (`docs/specs/portfolio/spec.md`, `docs/specs/portfolio/plan.md`); Implement completed. Next step: Verify (`/engineering-review portfolio`), which needs approval to start.
+- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Next feature: Search Instruments. Next step: Specify, which needs approval to start.
 
 Pending:
 - ADR 0007 final design, after Q1.
 - Q1–Q3, resolved in the Clarify step of the features they affect.
 - Deferred findings of the Foundation review (`docs/audits/foundation-review.md`), each in the step it names.
+- Deferred findings of the Portfolio review (`docs/audits/portfolio-review.md`): PF-01 in order submission, PF-02 in Phase 3.
 - Phase 3 tasks in `docs/architecture.md`, section 14: development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use.
 - Neon migration in Phase 3 (ADR 0003, "Pre-initialized databases"; Q6).
 
