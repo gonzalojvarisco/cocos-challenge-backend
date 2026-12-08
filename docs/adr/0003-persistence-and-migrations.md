@@ -77,17 +77,17 @@ Added 2026-12-08. It applies to the Neon instance provided by the challenge, whi
 
 On a database built only from `database.sql`, the history is empty: the migrator records the no-op `0000_baseline`, then applies `0001+`.
 
-**Risks:**
+**Risks.** The status comes from the inspection of 2026-12-08 ([docs/audits/neon-inspection.md](../audits/neon-inspection.md)). "Not observed" holds for that date only: the inspection is repeated immediately before migrating.
 
-| Id | Risk | Verification or mitigation |
-|---|---|---|
-| R1 | Running `database.sql` again fails on the existing tables or, without `ON_ERROR_STOP`, duplicates the seed. | Never run it on a pre-initialized database (procedure step 4). |
-| R2 | The history is compared by timestamp only. An existing history with a newer entry makes the migrator skip ours **silently**; a different migration with the same timestamp goes unnoticed. | Inspection section 7: `SKIPPED`, `HASH DIFFERS`, entries not in this repository. |
-| R3 | Existing data violates `0001` or `0002` (NULLs, values outside the checks, duplicate `(instrumentid, date)`). The migration fails and rolls back. | Inspection section 9, counts per check. A violation is a data decision for the project owner, recorded before migrating. The seed of `database.sql` says nothing about the actual instance. |
-| R4 | Schema drift: the instance differs from `database.sql` (types, nullability, extra objects, constraints or indexes with our names). | Inspection sections 3 to 6. |
-| R5 | Privileges: the role may be unable to create the `drizzle` schema, alter tables it does not own, or use the sequences. | Inspection sections 2, 7 and 8. |
-| R6 | External resource, assumed exclusive but not confirmed (A7). There are no down migrations, and `0001` and `0002` change what the database accepts. | Backup and recovery before applying, including the migration history. Console access is pending (Q6). |
-| R7 | Neon operation: TLS, autosuspend and cold starts, connection limits, a server version other than 17. The provided connection string uses Neon's connection pooler, so whether migrations can run through it, or need a direct connection, is still open. The migrator runs some statements outside its transaction. | Inspection section 1 reports the version. The inspection works through the pooler, because it runs entirely in one transaction. The rest is checked in Phase 3 against Neon's documentation. |
+| Id | Risk | Verification or mitigation | Status (2026-12-08) |
+|---|---|---|---|
+| R1 | Running `database.sql` again fails on the existing tables or, without `ON_ERROR_STOP`, duplicates the seed. | Never run it on a pre-initialized database (procedure step 4). | Open: a permanent rule. |
+| R2 | The history is compared by timestamp only. An existing history with a newer entry makes the migrator skip ours **silently**; a different migration with the same timestamp goes unnoticed. | Inspection section 7: `SKIPPED`, `HASH DIFFERS`, entries not in this repository. | Not observed: no migration history. |
+| R3 | Existing data violates `0001` or `0002` (NULLs, values outside the checks, duplicate `(instrumentid, date)`). The migration fails and rolls back. | Inspection section 9, counts per check. A violation is a data decision for the project owner, recorded before migrating. The seed of `database.sql` says nothing about the actual instance. | Not observed: 0 violations in 16 checks. |
+| R4 | Schema drift: the instance differs from `database.sql` (types, nullability, extra objects, constraints or indexes with our names). | Inspection sections 3 to 6. | Not observed: no drift, no extra objects. |
+| R5 | Privileges: the role may be unable to create the `drizzle` schema, alter tables it does not own, or use the sequences. | Inspection sections 2, 7 and 8. | Not observed: the privileges are enough. `CREATE SCHEMA` was not executed (read-only). |
+| R6 | External resource, assumed exclusive but not confirmed (A7). There are no down migrations, and `0001` and `0002` change what the database accepts. | Backup and recovery before applying, including the migration history. Console access is pending (Q6). | Open: A7 unconfirmed, Q6 pending. |
+| R7 | Neon operation: TLS, autosuspend and cold starts, connection limits, a server version other than the one used in development and tests. The provided connection string uses Neon's connection pooler, so whether migrations can run through it, or need a direct connection, is still open. The migrator runs some statements outside its transaction. | Inspection section 1 reports the version. The inspection works through the pooler, because it runs entirely in one transaction. The rest is checked in Phase 3 against Neon's documentation. | Open. Version: Neon runs 18.7, development and tests use 17; alignment approved (N1). Connection: deferred to Phase 3 (N2). |
 
 **Inspection script:** `scripts/db/inspect-existing-database.sql`.
 - **Read-only:** one `READ ONLY` transaction that is rolled back, with statement and lock timeouts. The script stops if the session is not read-only. Sequences are read from `pg_sequences`; `nextval()` and `setval()` are never called.
@@ -104,7 +104,7 @@ On a database built only from `database.sql`, the history is empty: the migrator
 **Procedure for Neon** (Phase 3, Hardening & Delivery; each step needs approval):
 1. The connection string lives only in `.env.neon` at the project root, as `NEON_DATABASE_URL`. Git and the Docker build context ignore the file, and nothing loads it automatically: it is passed explicitly with `--env-file`. The connection string is never printed or committed, and never appears in commands, logs or documents.
 2. Resolve Q6: console access, branches and restore points.
-3. Run the inspection script. Resolve and record every verdict that is not expected.
+3. Run the inspection script **immediately before migrating**; earlier results, such as those of 2026-12-08, do not replace it. Resolve and record every verdict that is not expected.
 4. Define a backup and recovery strategy, and check it works. It covers the schema, the data and the migration history, including the `drizzle` schema the migrator creates outside its transaction.
 5. Run only the migrator, never `database.sql`.
 6. Run the inspection again: every item must be `OK (migrated)` or `APPLIED`.

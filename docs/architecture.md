@@ -286,7 +286,7 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 |---|---|---|
 | Q1–Q3 | Idempotency contract, cancellation ownership, input limits (Q3 includes the precision constraints of ADR 0002 and ADR 0006) | Clarify of each feature |
 | Phase 3 hardening tasks | Development dependency advisories, type declarations in the production image, pinning the Docker base images (section 14) | Phase 3 |
-| Neon migration | Q6 (console access), inspection, backup and recovery including the migration history, pending migrations, then verifying the API against Neon (ADR 0003) | Phase 3 |
+| Neon migration | Q6 (console access), inspection immediately before migrating, backup and recovery including the migration history, pending migrations, then verifying the API against Neon (ADR 0003). Inspection of 2026-12-08: [docs/audits/neon-inspection.md](audits/neon-inspection.md) | Phase 3 |
 | ADR 0007 | Final idempotency table design | Order-submission plan, after Q1 |
 | Foundation review | Deferred findings, each with the step that resolves it | [docs/audits/foundation-review.md](audits/foundation-review.md) |
 
