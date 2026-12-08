@@ -104,7 +104,7 @@ Pragmatic hexagonal architecture, combining functional programming with selectiv
 
 - Node.js 24 LTS, TypeScript in `strict` mode (ESM, `NodeNext`), Express 5, npm.
 - `tsx` for development, `tsc` for type checking and the build, and Node running the compiled JavaScript in production.
-- PostgreSQL 17 through `pg` and Drizzle ORM. Migrations with Drizzle Kit, pinned to the latest stable 0.31.x; not the 1.0 release candidates (ADR 0003).
+- PostgreSQL 18 through `pg` and Drizzle ORM, the same major version as the provided Neon database. Migrations with Drizzle Kit, pinned to the latest stable 0.31.x; not the 1.0 release candidates (ADR 0003).
 - zod for input validation. `pino` for logging (ADR 0008). Errors use RFC 9457 Problem Details.
 - Tests:
   - Vitest as the test runner.
@@ -121,7 +121,7 @@ docker compose up --build                # db (baseline from database.sql) + mig
 npm run dev                              # API in watch mode; needs .env (copy .env.example) and a database
 npm run verify                           # typecheck, lint, format:check, all tests, build
 npm run test:unit                        # no Docker needed
-npm run test:integration                 # Testcontainers (PostgreSQL 17); Docker needed
+npm run test:integration                 # Testcontainers (PostgreSQL 18); Docker needed
 npm run test:functional                  # Supertest + Testcontainers; Docker needed
 npx vitest run <file> -t "<test name>"   # a single test
 npm run db:generate -- --name <name>     # new migration from schema.ts
