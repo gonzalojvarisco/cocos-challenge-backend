@@ -53,6 +53,8 @@ Business rules, formulas and their rationale live in `docs/assumptions.md`. In s
 
 **Phase 3, Hardening & Delivery.**
 
+**Engineering review** (`.claude/skills/engineering-review/SKILL.md`, manual invocation only): run `/engineering-review <feature>` in the Verify step of each feature, and `/engineering-review full` in Phase 3. The review is read-only; once its report is approved, its findings are recorded in `docs/audits/`.
+
 Gates (mandatory):
 - No implementation before the feature's spec and plan are approved.
 - No moving to the next step or phase, and no commit, without explicit approval.
