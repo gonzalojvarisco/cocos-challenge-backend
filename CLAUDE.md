@@ -10,7 +10,9 @@ The project is built with Spec-Driven Development. Your role is senior backend e
 
 This file evolves with the project. Update it as each step is approved.
 
-**Current status:** Phase 1 is closed (steps 1.1 to 1.4). Next: Phase 2, which needs approval to start.
+**Current status:**
+- Phase 1: completed (steps 1.1 to 1.4).
+- Phase 2: in progress. Current feature: Portfolio. Specify and Clarify completed; the specification is approved (`docs/specs/portfolio/spec.md`). Next step: Plan, which needs approval to start.
 
 Pending:
 - ADR 0007 final design, after Q1.
