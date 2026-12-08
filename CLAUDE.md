@@ -17,6 +17,7 @@ Pending:
 - Q1–Q3, resolved in the Clarify step of the features they affect.
 - Deferred findings of the Foundation review (`docs/audits/foundation-review.md`), each in the step it names.
 - Phase 3 tasks in `docs/architecture.md`, section 14: development dependency advisories, type declarations in the production image, pinning the Docker base images.
+- Neon migration in Phase 3 (ADR 0003, "Pre-initialized databases"; Q6).
 
 ## Documents
 
@@ -156,3 +157,4 @@ Database tests start one PostgreSQL container per Vitest project (`test/support/
 - Never insert explicit ids in fixtures, or the `SERIAL` sequences drift. Truncate with `RESTART IDENTITY` (ADR 0006).
 - Order history is read in the order `datetime ASC, id ASC` (`D35`).
 - Never log bodies, financial data or personal data (ADR 0008).
+- The provided Neon database is pre-initialized: never run `database.sql` on it, never use it in tests, and run the read-only inspection script before any migration (ADR 0003).
