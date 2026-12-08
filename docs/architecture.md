@@ -60,6 +60,9 @@ src/
 database/
   database.sql       baseline (immutable)
   migrations/        Drizzle Kit output
+scripts/
+  db/                inspect-existing-database.sql (read-only check before migrating
+                     a pre-initialized database, ADR 0003)
 test/
   unit/  integration/  functional/  support/ (containers, builders, fakes)
 ```
@@ -187,6 +190,17 @@ ADR 0008 (Accepted). In short:
   - `api`: depends on `migrate` completing successfully.
 - **Migrations:** they never run on application startup. Running them separately avoids concurrent migrations when several instances start.
 
+**Database environments (ADR 0003):**
+
+| Environment | Purpose | Database | Initialization |
+|---|---|---|---|
+| Docker Compose | Local development | Empty `postgres:17` container with a named volume | `database.sql`, then migrations |
+| Testcontainers | Automated tests: isolated and reproducible | Empty `postgres:17` container per test run | `database.sql`, then migrations; tests truncate the data and create their own |
+| Neon | Final validation and delivery | Provided by the challenge, already initialized with `database.sql` (A7) | Migrations only, never `database.sql`; deferred to Phase 3 |
+
+- **Neon** is never used by automated tests. Its connection string (`NEON_DATABASE_URL`) lives only in `.env.neon` at the project root, which Git and the Docker build context ignore. Nothing loads it automatically: it is passed explicitly with `--env-file`. It is separate from the local `.env`.
+- **Before migrating Neon:** run the read-only `scripts/db/inspect-existing-database.sql` (no writes, no `nextval()`; it prints only metadata and counts), then back up the database, including the migration history. The steps and risks are in ADR 0003, "Pre-initialized databases".
+
 ## 12. Testing
 
 | Level | Scope | Tooling | Database |
@@ -272,6 +286,7 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 |---|---|---|
 | Q1–Q3 | Idempotency contract, cancellation ownership, input limits (Q3 includes the precision constraints of ADR 0002 and ADR 0006) | Clarify of each feature |
 | Phase 3 hardening tasks | Development dependency advisories, type declarations in the production image, pinning the Docker base images (section 14) | Phase 3 |
+| Neon migration | Q6 (console access), inspection, backup and recovery including the migration history, pending migrations, then verifying the API against Neon (ADR 0003) | Phase 3 |
 | ADR 0007 | Final idempotency table design | Order-submission plan, after Q1 |
 | Foundation review | Deferred findings, each with the step that resolves it | [docs/audits/foundation-review.md](audits/foundation-review.md) |
 

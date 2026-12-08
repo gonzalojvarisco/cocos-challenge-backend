@@ -243,11 +243,16 @@ These are domain-level decisions taken in step 1.3. Technical decisions are reco
 | A4 | Historical `FILLED` LIMIT orders are accepted as valid history, even though new LIMIT orders are always created as `NEW` (see DB2). | Approved (2026-12-06) |
 | A5 | The inconsistencies between the statement and the base schema are recorded here, not fixed in the statement (see section 3). | Approved (2026-12-06) |
 | A6 | See the formulas below. | Approved (2026-12-06) |
+| A7 | The Neon PostgreSQL instance provided by Cocos, already initialized with `database.sql`, is assigned to this candidate for solving the challenge. Its exclusivity is not explicitly confirmed. | Approved (2026-12-08) |
 
 **A6 formulas.** They are derived from "utilizar todos los movimientos pertinentes que hay en la tabla `orders`, utilizando la columna `size`":
 - **Cash balance** = Σ `FILLED` `CASH_IN` size − Σ `FILLED` `CASH_OUT` size − Σ `FILLED` BUY (size × price) + Σ `FILLED` SELL (size × price).
 - **Holding** of an instrument = Σ `FILLED` BUY size − Σ `FILLED` SELL size.
 - `NEW`, `REJECTED` and `CANCELLED` orders do not change balances or holdings. Only `NEW` orders create reservations (D3).
+
+**A7 versus the statement.** Two different things:
+- **Stated in [challenge.md](challenge.md)** ("Base de datos"): the provided database is a working model, and the candidate may modify, add or adjust tables when the changes are justified in the documentation. This permission is explicit, and it covers the migrations of ADR 0006.
+- **Assumed (A7):** the provided instance is for this candidate only. The statement does not say so. Because of that, migrations reach it only after a read-only inspection and a backup, and not before Phase 3 (ADR 0003, "Pre-initialized databases").
 
 ## 3. Inconsistencies in the challenge statement
 
@@ -281,7 +286,7 @@ DB7 in detail:
 
 ## 5. Open questions
 
-These do not block the requirements. They are decided in the Clarify step of the feature they affect.
+These do not block the requirements. Each is decided in the Clarify step of the feature it affects, except Q6, which is resolved in Phase 3 before the Neon database is migrated.
 
 | Id | Question | Recommendation |
 |---|---|---|
@@ -290,3 +295,4 @@ These do not block the requirements. They are decided in the Clarify step of the
 | Q3 | Input limits: limit prices or amounts with more than 2 decimals, and quantities, prices or amounts outside the storable ranges (DB8, DB9). Constraints from step 1.3: PostgreSQL silently rounds excess decimals in `NUMERIC(10, 2)`, so values must never reach persistence unvalidated (ADR 0006). Conversion to JSON numbers is verified value by value. 15 significant digits is the conservative reference limit (ADR 0002). | Treat them as invalid requests (D8), with no silent rounding. The exact limits are fixed in the plan. |
 | Q4 | Latest `marketdata` row with a NULL `close`: is there no price, or is the latest non-null `close` used? | **Resolved (2026-12-07): D33.** |
 | Q5 | HALF_UP for negative values: are ties rounded away from zero? | **Resolved (2026-12-07): D34.** |
+| Q6 | Neon console access for the provided instance (A7): is it available, and does it allow creating branches or restore points? Pending confirmation. | Resolve before migrating Neon in Phase 3. It decides the backup and recovery strategy (ADR 0003). |
