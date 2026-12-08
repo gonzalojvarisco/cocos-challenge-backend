@@ -14,7 +14,11 @@ export interface Application {
  * (ADR 0001). Feature repositories, use cases and routers are wired here.
  */
 export function buildApplication(config: AppConfig, logger: Logger): Application {
-  const database = createDatabase({ url: config.databaseUrl, poolMax: config.dbPoolMax });
+  const database = createDatabase({
+    url: config.databaseUrl,
+    poolMax: config.dbPoolMax,
+    logger,
+  });
   const app = createApp({ logger, routers: [] });
 
   return {

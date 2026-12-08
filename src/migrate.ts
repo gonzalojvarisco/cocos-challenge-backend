@@ -9,7 +9,7 @@ import { runMigrations } from './infrastructure/persistence/migrator.js';
  */
 const config = loadConfig(process.env);
 const logger = createLogger({ level: config.logLevel });
-const database = createDatabase({ url: config.databaseUrl, poolMax: 1 });
+const database = createDatabase({ url: config.databaseUrl, poolMax: 1, logger });
 
 try {
   await runMigrations(database.db);

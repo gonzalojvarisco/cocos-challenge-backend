@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import pg from 'pg';
 import { createDatabase } from '../../src/infrastructure/persistence/database.js';
 import { runMigrations } from '../../src/infrastructure/persistence/migrator.js';
+import { silentLogger } from './silent-logger.js';
 
 const BASELINE_FILE = new URL('../../database/database.sql', import.meta.url);
 
@@ -16,7 +17,7 @@ export async function applyBaseline(databaseUrl: string): Promise<void> {
 
 /** Applies the Drizzle migrations with the same code the application uses. */
 export async function applyMigrations(databaseUrl: string): Promise<void> {
-  const database = createDatabase({ url: databaseUrl, poolMax: 1 });
+  const database = createDatabase({ url: databaseUrl, poolMax: 1, logger: silentLogger() });
   try {
     await runMigrations(database.db);
   } finally {
