@@ -10,6 +10,29 @@ import {
 import { problem, sendProblem, type ProblemDetails } from '../problem-details.js';
 import { RequestValidationError } from '../validation.js';
 
+interface ClientErrorMapping {
+  readonly status: number;
+  readonly code: string;
+}
+
+/**
+ * Errors raised by the JSON body parser (`express.json`) that are the client's
+ * fault, by their `type`, with the status the parser sets for each one. Any
+ * other error, even one carrying a `status`, is treated as unexpected (audit
+ * finding ERR-01).
+ */
+const BODY_PARSER_ERRORS: ReadonlyMap<string, ClientErrorMapping> = new Map([
+  ['entity.parse.failed', { status: 400, code: 'malformed-json' }],
+  ['entity.too.large', { status: 413, code: 'payload-too-large' }],
+  ['encoding.unsupported', { status: 415, code: 'unsupported-encoding' }],
+  ['charset.unsupported', { status: 415, code: 'unsupported-encoding' }],
+  ['request.aborted', { status: 400, code: 'request-aborted' }],
+  ['request.size.invalid', { status: 400, code: 'invalid-content-length' }],
+]);
+
+/** A route parameter that is not valid percent-encoding (Express sets status 400). */
+const MALFORMED_URL: ClientErrorMapping = { status: 400, code: 'malformed-url' };
+
 /** 404 for requests that match no route. */
 export const notFoundHandler: RequestHandler = (_req, res) => {
   sendProblem(res, problem(404, 'route-not-found'));
@@ -44,7 +67,12 @@ export function errorHandler(logger: Logger): ErrorRequestHandler {
   };
 }
 
-function toProblem(err: unknown): ProblemDetails | undefined {
+/**
+ * The problem for a recognized error, or `undefined` for an unexpected one.
+ * Client errors never carry a `detail`: parser and router messages may echo
+ * request content.
+ */
+export function toProblem(err: unknown): ProblemDetails | undefined {
   if (err instanceof RequestValidationError) {
     return problem(400, 'validation-failed', { errors: err.errors });
   }
@@ -52,14 +80,8 @@ function toProblem(err: unknown): ProblemDetails | undefined {
     const status = applicationErrorStatus(err);
     return problem(status, err.code, status >= 500 ? {} : { detail: err.message });
   }
-  if (isBodyParserError(err)) {
-    if (err.type === 'entity.parse.failed') return problem(400, 'malformed-json');
-    if (err.type === 'entity.too.large') return problem(413, 'payload-too-large');
-    if (err.type === 'encoding.unsupported' || err.type === 'charset.unsupported') {
-      return problem(415, 'unsupported-encoding');
-    }
-  }
-  return undefined;
+  const clientError = recognizeClientError(err);
+  return clientError === undefined ? undefined : problem(clientError.status, clientError.code);
 }
 
 function applicationErrorStatus(err: ApplicationError): number {
@@ -70,8 +92,18 @@ function applicationErrorStatus(err: ApplicationError): number {
   return 500;
 }
 
-function isBodyParserError(err: unknown): err is { type: string } {
-  return (
-    err instanceof Error && 'type' in err && typeof (err as { type: unknown }).type === 'string'
-  );
+/**
+ * Recognizes only the client errors listed above: a real `Error` whose kind
+ * and status both match. A `status` property alone is never trusted.
+ */
+function recognizeClientError(err: unknown): ClientErrorMapping | undefined {
+  if (!(err instanceof Error)) return undefined;
+  const { status, type } = err as { status?: unknown; type?: unknown };
+
+  if (err instanceof URIError) {
+    return status === MALFORMED_URL.status ? MALFORMED_URL : undefined;
+  }
+  if (typeof type !== 'string') return undefined;
+  const mapping = BODY_PARSER_ERRORS.get(type);
+  return mapping !== undefined && mapping.status === status ? mapping : undefined;
 }

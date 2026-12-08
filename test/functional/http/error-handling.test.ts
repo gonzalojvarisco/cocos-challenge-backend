@@ -24,6 +24,9 @@ function testRouter(): Router {
     const body = parseRequest(z.object({ quantity: z.number().int().positive() }), req.body);
     res.status(200).json(body);
   });
+  router.get('/test/items/:itemId', (req, res) => {
+    res.status(200).json({ itemId: req.params.itemId });
+  });
   router.get('/test/invalid', () => {
     throw new InvalidRequestError('test-invalid', 'Invalid by business rule');
   });
@@ -45,6 +48,8 @@ function testRouter(): Router {
   });
   return router;
 }
+
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 const app = createApp({ logger: silentLogger(), routers: [testRouter()] });
 
@@ -99,6 +104,27 @@ describe('HTTP error handling (RFC 9457)', () => {
     expect(response.body).toMatchObject({ code: 'payload-too-large' });
   });
 
+  it('returns 400 malformed-url for a route parameter that is not valid percent-encoding (audit ERR-01)', async () => {
+    const response = await request(app).get('/test/items/%E0%A4%A');
+
+    expect(response.status).toBe(400);
+    expect(response.body).toEqual({
+      type: 'about:blank',
+      title: 'Bad Request',
+      status: 400,
+      code: 'malformed-url',
+    });
+  });
+
+  it('returns 415 for an unsupported body charset', async () => {
+    const response = await request(app)
+      .post('/test/echo')
+      .set('Content-Type', 'application/json; charset=latin1')
+      .send('{"quantity":1}');
+
+    expect(response.status).toBe(415);
+    expect(response.body).toMatchObject({ code: 'unsupported-encoding' });
+  });
   it.each([
     ['/test/invalid', 422, 'test-invalid'],
     ['/test/not-found', 404, 'test-not-found'],
@@ -144,7 +170,7 @@ describe('request id', () => {
   it('generates a request id when none is provided', async () => {
     const response = await request(app).get('/does-not-exist');
 
-    expect(response.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
+    expect(response.headers['x-request-id']).toMatch(UUID_V4);
   });
 
   it('propagates a valid inbound request id', async () => {
@@ -153,12 +179,12 @@ describe('request id', () => {
     expect(response.headers['x-request-id']).toBe('abc-123');
   });
 
-  it('replaces an invalid inbound request id', async () => {
+  it('replaces an invalid inbound request id with a new UUID (audit TEST-03)', async () => {
     const response = await request(app)
       .get('/does-not-exist')
       .set('X-Request-Id', 'bad id with spaces');
 
-    expect(response.headers['x-request-id']).not.toBe('bad id with spaces');
+    expect(response.headers['x-request-id']).toMatch(UUID_V4);
   });
 
   it('does not expose the framework', async () => {
