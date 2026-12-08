@@ -1,6 +1,6 @@
-import { pino, type Logger } from 'pino';
+import { createLogger, type Logger } from '../../src/infrastructure/logging/logger.js';
 
-/** A logger that discards everything, for tests that do not inspect logs. */
+/** The application logger, discarding everything, for tests that do not inspect logs. */
 export function silentLogger(): Logger {
-  return pino({ level: 'silent' });
+  return createLogger({ level: 'silent' });
 }
