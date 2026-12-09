@@ -1,8 +1,9 @@
 import type { OrderType, TradeSide } from '../../domain/order/order-attributes.js';
+import type { EvaluatedStatus } from '../../domain/order/order-evaluation.js';
 import type { Money } from '../../domain/shared/money.js';
 
-/** The statuses an order is created with: submission never creates CANCELLED. */
-export type SubmittedOrderStatus = 'NEW' | 'FILLED' | 'REJECTED';
+/** The statuses an order is created with: submission never creates CANCELLED (INV-O4). */
+export type SubmittedOrderStatus = EvaluatedStatus;
 
 /** An order to create, with its final status already decided. */
 export interface NewOrder {
