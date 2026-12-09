@@ -55,6 +55,8 @@ Business rules, formulas and their rationale live in `docs/assumptions.md`. In s
 
 **Phase 2, iterate per feature:** Specify → Clarify → Plan → Implement → Verify → Commit.
 
+**Postman collection:** a feature that adds or changes endpoints updates `postman/` before it closes: its own folder, with tests of status, response structure and Problem Details. Avoid hardcoded financial values that depend on database state. Run the collection against the local API before the closing commit and record how it was verified in the README.
+
 **Phase 3, Hardening & Delivery.**
 
 **Engineering review** (`.claude/skills/engineering-review/SKILL.md`, manual invocation only): run `/engineering-review <feature>` in the Verify step of each feature, and `/engineering-review full` in Phase 3. The review is read-only; once its report is approved, its findings are recorded in `docs/audits/`.
