@@ -12,13 +12,13 @@ This file evolves with the project. Update it as each step is approved.
 
 **Current status:**
 - Phase 1: completed (steps 1.1 to 1.4).
-- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Current feature: Submit Order. Specification approved after Clarify (`docs/specs/submit-order/spec.md`; D41–D45). Next step: Plan, which needs approval to start.
+- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Current feature: Submit Order. Specification approved after Clarify (`docs/specs/submit-order/spec.md`; D41–D45). Plan approved (`docs/specs/submit-order/plan.md`; ADR 0005 and 0006 updated, ADR 0007 Accepted). Next step: Implement, unit by unit (plan, section 12), which needs approval to start.
 
 Pending:
-- ADR 0007 final design, in the order-submission plan (Q1 resolved: D41).
+- Submit Order implementation: units 1–10 (plan, section 12), checking V1–V9 (plan, section 14) before the code that depends on them.
 - Q2, resolved in the Clarify step of Cancel Order.
 - Deferred findings of the Foundation review (`docs/audits/foundation-review.md`), each in the step it names.
-- Deferred findings of the Portfolio review (`docs/audits/portfolio-review.md`): PF-01 in order submission, PF-02 in Phase 3.
+- Deferred findings of the Portfolio review (`docs/audits/portfolio-review.md`): PF-01 in order submission (plan, unit 2), PF-02 in Phase 3.
 - Phase 3 tasks in `docs/architecture.md`, section 14: development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use.
 - Neon migration in Phase 3 (ADR 0003, "Pre-initialized databases"; Q6).
 
