@@ -17,7 +17,9 @@ export interface OrderRow {
 
 /**
  * A stored value that breaks a precondition of the domain. The ADR 0006
- * constraints prevent it; if it ever appears, the read fails instead of
+ * constraints on `orders` prevent it; a `NaN` price only since migration 0003
+ * (PF-01), because `price > 0` alone admits it. These checks stay as a second
+ * line of defense: if such a value ever appears, the read fails instead of
  * producing a figure. Messages are static and never contain the value.
  */
 export class InvalidStoredDataError extends Error {

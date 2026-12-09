@@ -66,7 +66,9 @@ export const orders = pgTable(
       sql`${table.status} IN ('NEW', 'FILLED', 'REJECTED', 'CANCELLED')`,
     ),
     check('orders_size_check', sql`${table.size} > 0`),
-    check('orders_price_check', sql`${table.price} > 0`),
+    // PostgreSQL orders NaN above every number, so `price > 0` alone admits it
+    // (PF-01). Every NaN is equal to 'NaN', so the second condition excludes it.
+    check('orders_price_check', sql`${table.price} > 0 AND ${table.price} <> 'NaN'::numeric`),
     index('orders_userid_datetime_id_idx').on(table.userId, table.datetime, table.id),
   ],
 );

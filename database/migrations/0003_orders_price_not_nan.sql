@@ -1,0 +1,2 @@
+ALTER TABLE "orders" DROP CONSTRAINT "orders_price_check";--> statement-breakpoint
+ALTER TABLE "orders" ADD CONSTRAINT "orders_price_check" CHECK ("orders"."price" > 0 AND "orders"."price" <> 'NaN'::numeric);

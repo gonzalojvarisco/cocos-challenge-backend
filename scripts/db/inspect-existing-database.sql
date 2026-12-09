@@ -32,7 +32,9 @@
 -- migrating.
 --
 -- Expectations: the baseline of database/database.sql plus migrations 0000 to
--- 0002. Update sections 3, 4, 5, 7 and 9 with every new migration.
+-- 0003. Update sections 3, 4, 5, 7 and 9 with every new migration. A
+-- constraint that a later migration redefines keeps its previous definition in
+-- section 4, so a database migrated only up to the earlier stage reads PENDING.
 
 \set ON_ERROR_STOP on
 \set QUIET on
@@ -173,24 +175,30 @@ ORDER BY 1, 2;
 -- ---------------------------------------------------------------------------
 \echo '== 4. Constraints: compared by kind, columns, referenced table and normalized definition'
 -- NOT NULL constraints (kind "n" since PostgreSQL 18) are covered by section 3.
-WITH expected(constraint_name, table_name, kind, columns, ref_table, ref_columns, definition, stage) AS (
+-- previous_definition and redefined_by: the definition before a later
+-- migration redefined the constraint, and that migration.
+WITH expected(constraint_name, table_name, kind, columns, ref_table, ref_columns, definition, stage,
+              previous_definition, redefined_by) AS (
   VALUES
-    ('users_pkey', 'users', 'p', '{id}', NULL, NULL, NULL, 'baseline'),
-    ('instruments_pkey', 'instruments', 'p', '{id}', NULL, NULL, NULL, 'baseline'),
-    ('orders_pkey', 'orders', 'p', '{id}', NULL, NULL, NULL, 'baseline'),
-    ('marketdata_pkey', 'marketdata', 'p', '{id}', NULL, NULL, NULL, 'baseline'),
-    ('orders_instrumentid_fkey', 'orders', 'f', '{instrumentid}', 'instruments', '{id}', NULL, 'baseline'),
-    ('orders_userid_fkey', 'orders', 'f', '{userid}', 'users', '{id}', NULL, 'baseline'),
-    ('marketdata_instrumentid_fkey', 'marketdata', 'f', '{instrumentid}', 'instruments', '{id}', NULL, 'baseline'),
+    ('users_pkey', 'users', 'p', '{id}', NULL, NULL, NULL, 'baseline', NULL, NULL),
+    ('instruments_pkey', 'instruments', 'p', '{id}', NULL, NULL, NULL, 'baseline', NULL, NULL),
+    ('orders_pkey', 'orders', 'p', '{id}', NULL, NULL, NULL, 'baseline', NULL, NULL),
+    ('marketdata_pkey', 'marketdata', 'p', '{id}', NULL, NULL, NULL, 'baseline', NULL, NULL),
+    ('orders_instrumentid_fkey', 'orders', 'f', '{instrumentid}', 'instruments', '{id}', NULL, 'baseline', NULL, NULL),
+    ('orders_userid_fkey', 'orders', 'f', '{userid}', 'users', '{id}', NULL, 'baseline', NULL, NULL),
+    ('marketdata_instrumentid_fkey', 'marketdata', 'f', '{instrumentid}', 'instruments', '{id}', NULL, 'baseline', NULL, NULL),
     ('orders_side_check', 'orders', 'c', '{side}', NULL, NULL,
-     $$CHECK (((side)::text = ANY ((ARRAY['BUY'::character varying, 'SELL'::character varying, 'CASH_IN'::character varying, 'CASH_OUT'::character varying])::text[])))$$, '0001'),
+     $$CHECK (((side)::text = ANY ((ARRAY['BUY'::character varying, 'SELL'::character varying, 'CASH_IN'::character varying, 'CASH_OUT'::character varying])::text[])))$$, '0001', NULL, NULL),
     ('orders_type_check', 'orders', 'c', '{type}', NULL, NULL,
-     $$CHECK (((type)::text = ANY ((ARRAY['MARKET'::character varying, 'LIMIT'::character varying])::text[])))$$, '0001'),
+     $$CHECK (((type)::text = ANY ((ARRAY['MARKET'::character varying, 'LIMIT'::character varying])::text[])))$$, '0001', NULL, NULL),
     ('orders_status_check', 'orders', 'c', '{status}', NULL, NULL,
-     $$CHECK (((status)::text = ANY ((ARRAY['NEW'::character varying, 'FILLED'::character varying, 'REJECTED'::character varying, 'CANCELLED'::character varying])::text[])))$$, '0001'),
-    ('orders_size_check', 'orders', 'c', '{size}', NULL, NULL, $$CHECK ((size > 0))$$, '0001'),
-    ('orders_price_check', 'orders', 'c', '{price}', NULL, NULL, $$CHECK ((price > (0)::numeric))$$, '0001'),
-    ('marketdata_instrumentid_date_key', 'marketdata', 'u', '{instrumentid,date}', NULL, NULL, NULL, '0002')
+     $$CHECK (((status)::text = ANY ((ARRAY['NEW'::character varying, 'FILLED'::character varying, 'REJECTED'::character varying, 'CANCELLED'::character varying])::text[])))$$, '0001', NULL, NULL),
+    ('orders_size_check', 'orders', 'c', '{size}', NULL, NULL, $$CHECK ((size > 0))$$, '0001', NULL, NULL),
+    -- Added by 0001 as price > 0; 0003 redefines it to exclude NaN (PF-01).
+    ('orders_price_check', 'orders', 'c', '{price}', NULL, NULL,
+     $$CHECK (((price > (0)::numeric) AND (price <> 'NaN'::numeric)))$$, '0001',
+     $$CHECK ((price > (0)::numeric))$$, '0003'),
+    ('marketdata_instrumentid_date_key', 'marketdata', 'u', '{instrumentid,date}', NULL, NULL, NULL, '0002', NULL, NULL)
 ),
 actual AS (
   SELECT con.conname::text AS constraint_name,
@@ -218,7 +226,8 @@ normalized AS (
          a.ref_columns AS actual_ref_columns, a.validated AS actual_validated,
          regexp_replace(regexp_replace(lower(a.definition), ' not valid$', ''),
                         '::[a-z ]+(\[\])?|[()[:space:]]', '', 'g') AS actual_def,
-         regexp_replace(lower(e.definition), '::[a-z ]+(\[\])?|[()[:space:]]', '', 'g') AS expected_def
+         regexp_replace(lower(e.definition), '::[a-z ]+(\[\])?|[()[:space:]]', '', 'g') AS expected_def,
+         regexp_replace(lower(e.previous_definition), '::[a-z ]+(\[\])?|[()[:space:]]', '', 'g') AS previous_def
   FROM expected e
   FULL JOIN actual a ON a.constraint_name = e.constraint_name AND a.table_name = e.table_name
 )
@@ -232,6 +241,8 @@ SELECT coalesce(constraint_name, actual_name) AS constraint_name,
          WHEN actual_kind <> kind OR actual_columns <> columns
               OR actual_ref_table IS DISTINCT FROM ref_table
               OR actual_ref_columns IS DISTINCT FROM ref_columns THEN 'DIFFERS'
+         WHEN definition IS NOT NULL AND actual_def <> expected_def AND actual_def = previous_def
+           THEN 'PENDING (migration ' || redefined_by || ' redefines it)'
          WHEN definition IS NOT NULL AND actual_def <> expected_def THEN 'DEFINITION DIFFERS'
          WHEN NOT actual_validated THEN 'NOT VALID: existing rows were not checked'
          WHEN stage = 'baseline' THEN 'OK'
@@ -346,7 +357,8 @@ LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = '__drizzle_migrat
       VALUES
         ('0000_baseline', 1796682630143::bigint, '5c0e6c06c0cb52d1376a17fe9b8c16d47ec2880714ebe4dcd6c8826fdd814117'),
         ('0001_orders_integrity', 1796682746113::bigint, 'a9852e31b8f56ee9ff6ad2878ed36f5166fba19be6258b4249703896cfb5296c'),
-        ('0002_marketdata_integrity', 1796682754668::bigint, '7e57ff240daab5327fdd250688bd599edf93927a5b6aa0532e3fe76329ac7059')
+        ('0002_marketdata_integrity', 1796682754668::bigint, '7e57ff240daab5327fdd250688bd599edf93927a5b6aa0532e3fe76329ac7059'),
+        ('0003_orders_price_not_nan', 1796816140180::bigint, '00046ef3fb8a8c46d98bf3ab2b2aa31da8f67a24d5622b289b8168d6dae761b3')
     ),
     applied AS (
       SELECT id, hash, created_at FROM drizzle.__drizzle_migrations
@@ -422,7 +434,9 @@ WITH o AS (
          count(*) FILTER (WHERE type NOT IN ('MARKET', 'LIMIT')) AS type_invalid,
          count(*) FILTER (WHERE status NOT IN ('NEW', 'FILLED', 'REJECTED', 'CANCELLED')) AS status_invalid,
          count(*) FILTER (WHERE size <= 0) AS size_not_positive,
-         count(*) FILTER (WHERE price <= 0) AS price_not_positive
+         count(*) FILTER (WHERE price <= 0) AS price_not_positive,
+         -- NaN sorts above every number, so price <= 0 never counts it.
+         count(*) FILTER (WHERE price = 'NaN') AS price_nan
   FROM public.orders
 ),
 m AS (
@@ -450,6 +464,7 @@ FROM o, m, LATERAL (VALUES
   ('orders.status not in NEW, FILLED, REJECTED, CANCELLED', '0001', o.status_invalid),
   ('orders.size <= 0', '0001', o.size_not_positive),
   ('orders.price <= 0', '0001', o.price_not_positive),
+  ('orders.price is NaN', '0003', o.price_nan),
   ('marketdata.instrumentid IS NULL', '0002', m.instrumentid_null),
   ('marketdata.date IS NULL', '0002', m.date_null),
   ('marketdata duplicate (instrumentid, date)', '0002', m.duplicate_instrument_dates)

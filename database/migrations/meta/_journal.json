@@ -22,6 +22,13 @@
       "when": 1796682754668,
       "tag": "0002_marketdata_integrity",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796816140180,
+      "tag": "0003_orders_price_not_nan",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,10 @@
-import { readFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pg from 'pg';
 import { createDatabase } from '../../src/infrastructure/persistence/database.js';
-import { runMigrations } from '../../src/infrastructure/persistence/migrator.js';
+import { MIGRATIONS_FOLDER, runMigrations } from '../../src/infrastructure/persistence/migrator.js';
 import { silentLogger } from './silent-logger.js';
 
 const BASELINE_FILE = new URL('../../database/database.sql', import.meta.url);
@@ -22,6 +25,39 @@ export async function applyMigrations(databaseUrl: string): Promise<void> {
     await runMigrations(database.db);
   } finally {
     await database.close();
+  }
+}
+
+/**
+ * Applies the migrations up to `lastTag` included, to leave a database at an
+ * earlier stage and test a later migration on it. The migrator reads a
+ * temporary copy of the folder whose journal ends at `lastTag`.
+ */
+export async function applyMigrationsUpTo(databaseUrl: string, lastTag: string): Promise<void> {
+  const journal = JSON.parse(
+    await readFile(join(MIGRATIONS_FOLDER, 'meta', '_journal.json'), 'utf8'),
+  ) as { entries: { tag: string }[] };
+  const last = journal.entries.findIndex((entry) => entry.tag === lastTag);
+  if (last < 0) {
+    throw new Error(`Unknown migration: ${lastTag}`);
+  }
+  const entries = journal.entries.slice(0, last + 1);
+
+  const folder = await mkdtemp(join(tmpdir(), 'migrations-'));
+  try {
+    await mkdir(join(folder, 'meta'));
+    await writeFile(join(folder, 'meta', '_journal.json'), JSON.stringify({ ...journal, entries }));
+    for (const { tag } of entries) {
+      await copyFile(join(MIGRATIONS_FOLDER, `${tag}.sql`), join(folder, `${tag}.sql`));
+    }
+    const database = createDatabase({ url: databaseUrl, poolMax: 1, logger: silentLogger() });
+    try {
+      await migrate(database.db, { migrationsFolder: folder });
+    } finally {
+      await database.close();
+    }
+  } finally {
+    await rm(folder, { recursive: true, force: true });
   }
 }
 

@@ -8,6 +8,7 @@ import * as schema from '../../../src/infrastructure/persistence/schema.js';
 import {
   applyBaseline,
   applyMigrations,
+  applyMigrationsUpTo,
   createScratchDatabase,
   DATA_TABLES,
   truncateDataTables,
@@ -366,8 +367,24 @@ describe('integrity constraints (ADR 0006)', () => {
     ['a zero size', { size: '0' }],
     ['a negative size', { size: '-1' }],
     ['a zero price', { price: '0' }],
+    ['a negative price', { price: '-1' }],
+    // PF-01: PostgreSQL orders NaN above every number, so `price > 0` alone admits it.
+    ['a NaN price', { price: "'NaN'" }],
+    ['a NaN price spelled in lowercase', { price: "'nan'" }],
   ])('rejects an order with %s (check violation)', async (_case, overrides) => {
     expect(await sqlState(() => insertOrder(overrides))).toBe('23514');
+  });
+
+  it('rejects an update that sets a NaN price, and keeps the stored price (PF-01)', async () => {
+    await insertOrder({});
+    const update = () =>
+      withClient(databaseUrl, (client) => client.query(`UPDATE orders SET price = 'NaN'`));
+
+    expect(await sqlState(update)).toBe('23514');
+    const result = await withClient(databaseUrl, (client) =>
+      client.query<{ price: string }>('SELECT price::text AS price FROM orders'),
+    );
+    expect(result.rows).toEqual([{ price: '10.00' }]);
   });
 
   it.each([
@@ -406,5 +423,107 @@ describe('integrity constraints (ADR 0006)', () => {
       ),
     );
     expect(result.rows[0]?.indexdef).toContain('(userid, datetime, id)');
+  });
+});
+
+/** The SQLSTATE of a database error, also when Drizzle wraps it as the `cause`. */
+function sqlStateOf(error: unknown): string | undefined {
+  const { code, cause } = error as { code?: unknown; cause?: { code?: unknown } };
+  if (typeof code === 'string') return code;
+  return typeof cause?.code === 'string' ? cause.code : undefined;
+}
+
+/** Row count and digest of every data table, to prove a migration leaves data untouched. */
+async function dataFingerprint(client: pg.Client): Promise<Record<string, string>> {
+  const fingerprint: Record<string, string> = {};
+  for (const table of DATA_TABLES) {
+    const result = await client.query<{ total: string; digest: string }>(
+      `SELECT count(*)::text AS total,
+              md5(COALESCE(string_agg(t::text, E'\n' ORDER BY t.id), '')) AS digest
+       FROM ${table} t`,
+    );
+    fingerprint[table] = `${result.rows[0]?.total}:${result.rows[0]?.digest}`;
+  }
+  return fingerprint;
+}
+
+async function priceCheckDefinition(client: pg.Client): Promise<string | undefined> {
+  const result = await client.query<{ definition: string }>(
+    `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+     WHERE conname = 'orders_price_check' AND conrelid = 'public.orders'::regclass`,
+  );
+  return result.rows[0]?.definition;
+}
+
+/** Creates a user, an instrument and an order with `price` (an SQL literal); returns the order id. */
+async function insertOwnOrder(client: pg.Client, price: string): Promise<number> {
+  const result = await client.query<{ id: number }>(`
+    WITH u AS (
+      INSERT INTO users (email, accountnumber) VALUES ('pf01@example.test', 'PF01-1') RETURNING id
+    ), i AS (
+      INSERT INTO instruments (ticker, name, type)
+      VALUES ('PFNAN', 'PF-01 instrument', 'ACCIONES') RETURNING id
+    )
+    INSERT INTO orders (instrumentid, userid, size, price, side, type, status, datetime)
+    SELECT i.id, u.id, 1, ${price}, 'BUY', 'LIMIT', 'NEW', now() FROM u, i
+    RETURNING id`);
+  const id = result.rows[0]?.id;
+  if (id === undefined) throw new Error('order not inserted');
+  return id;
+}
+
+describe('migration 0003: orders.price excludes NaN (PF-01, ADR 0006)', () => {
+  const PREVIOUS_STAGE = '0002_marketdata_integrity';
+  const PREVIOUS_CHECK = 'CHECK ((price > (0)::numeric))';
+  const NAN_CHECK = `CHECK (((price > (0)::numeric) AND (price <> 'NaN'::numeric)))`;
+
+  it('migrates a database at 0002 and leaves its data untouched', async () => {
+    const url = await createScratchDatabase(databaseUrl, `scratch_pf01_clean_${Date.now()}`);
+    await applyBaseline(url);
+    await applyMigrationsUpTo(url, PREVIOUS_STAGE);
+
+    const before = await withClient(url, async (client) => {
+      await insertOwnOrder(client, '12.34');
+      expect(await priceCheckDefinition(client)).toBe(PREVIOUS_CHECK);
+      expect(await appliedMigrationCount(client)).toBe(3);
+      return dataFingerprint(client);
+    });
+
+    await applyMigrations(url);
+
+    await withClient(url, async (client) => {
+      expect(await priceCheckDefinition(client)).toBe(NAN_CHECK);
+      expect(await appliedMigrationCount(client)).toBe((await journalTags()).length);
+      expect(await dataFingerprint(client)).toEqual(before);
+    });
+  });
+
+  it('refuses to migrate a database that holds a NaN price, and changes nothing', async () => {
+    const url = await createScratchDatabase(databaseUrl, `scratch_pf01_nan_${Date.now()}`);
+    await applyBaseline(url);
+    await applyMigrationsUpTo(url, PREVIOUS_STAGE);
+
+    const { orderId, before } = await withClient(url, async (client) => ({
+      orderId: await insertOwnOrder(client, `'NaN'`),
+      before: await dataFingerprint(client),
+    }));
+
+    const error = await applyMigrations(url).then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    expect(error, 'the migration must fail').toBeDefined();
+    expect(sqlStateOf(error)).toBe('23514');
+
+    await withClient(url, async (client) => {
+      expect(await priceCheckDefinition(client)).toBe(PREVIOUS_CHECK);
+      expect(await appliedMigrationCount(client)).toBe(3);
+      expect(await dataFingerprint(client)).toEqual(before);
+      const price = await client.query<{ price: string }>(
+        'SELECT price::text AS price FROM orders WHERE id = $1',
+        [orderId],
+      );
+      expect(price.rows).toEqual([{ price: 'NaN' }]);
+    });
   });
 });
