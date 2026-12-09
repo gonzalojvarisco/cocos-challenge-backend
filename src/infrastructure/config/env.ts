@@ -13,7 +13,7 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   DB_POOL_MAX: z.coerce.number().int().min(1).default(10),
-  DB_LOCK_TIMEOUT_MS: z.coerce.number().int().min(1).default(5000),
+  DB_LOCK_TIMEOUT_MS: z.coerce.number().int().min(1).max(MAX_TIMEOUT_MS).default(5000),
   DB_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(1).max(MAX_TIMEOUT_MS).default(5000),
   DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: z.coerce
     .number()

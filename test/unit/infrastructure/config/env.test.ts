@@ -43,10 +43,12 @@ describe('loadConfig', () => {
   it('accepts timeouts up to 2^31 - 1 ms, the largest a timer and PostgreSQL take', () => {
     const config = loadConfig({
       DATABASE_URL,
+      DB_LOCK_TIMEOUT_MS: '2147483647',
       DB_CONNECTION_TIMEOUT_MS: '2147483647',
       DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: '2147483647',
     });
     expect(config).toMatchObject({
+      dbLockTimeoutMs: 2147483647,
       dbConnectionTimeoutMs: 2147483647,
       dbIdleInTransactionTimeoutMs: 2147483647,
     });
@@ -63,6 +65,9 @@ describe('loadConfig', () => {
     ['non-numeric PORT', { DATABASE_URL, PORT: 'abc' }],
     ['out-of-range PORT', { DATABASE_URL, PORT: '70000' }],
     ['zero lock timeout', { DATABASE_URL, DB_LOCK_TIMEOUT_MS: '0' }],
+    ['fractional lock timeout', { DATABASE_URL, DB_LOCK_TIMEOUT_MS: '1.5' }],
+    // PostgreSQL rejects a lock_timeout above 2^31 - 1 ms.
+    ['lock timeout above 2^31 - 1', { DATABASE_URL, DB_LOCK_TIMEOUT_MS: '2147483648' }],
     ['zero connection timeout', { DATABASE_URL, DB_CONNECTION_TIMEOUT_MS: '0' }],
     ['fractional connection timeout', { DATABASE_URL, DB_CONNECTION_TIMEOUT_MS: '1.5' }],
     // A Node.js timer above 2^31 - 1 ms silently fires after 1 ms.
