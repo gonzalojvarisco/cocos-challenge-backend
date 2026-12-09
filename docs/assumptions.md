@@ -99,7 +99,7 @@ This document records every interpretation of the challenge statement ([challeng
 ### D14 — Asset search semantics
 - **Decision:** A single text query matches instruments whose ticker **or** name contains it, case-insensitively.
 - **Rationale:** It is simple and covers "búsqueda por ticker y/o por nombre".
-- **Status:** Approved (2026-12-06).
+- **Status:** Approved (2026-12-06). Refined by D40.
 
 ### D15 — Asset search details
 - **Decision:**
@@ -107,7 +107,7 @@ This document records every interpretation of the challenge statement ([challeng
   - There is no pagination.
   - Matching is not accent-insensitive (documented limitation).
   - An empty or missing query is an invalid request.
-- **Status:** Approved (2026-12-06).
+- **Status:** Approved (2026-12-06). Refined by D40.
 
 ### D16 — Numeric precision
 - **Decision:** All monetary and percentage calculations use exact decimal arithmetic. Values are rounded to 2 decimals only when building the response, and are returned as JSON numbers.
@@ -260,6 +260,19 @@ These decisions come from the Clarify step of the portfolio feature ([specs/port
 - **Rationale:** Under A6, `CASH_IN` and `CASH_OUT` change the cash balance, not a holding, so the cash instrument can only have a holding through historical BUY or SELL orders on it, which D8 forbids for new orders. Not listing it is a presentation rule; it must not hide those anomalies from D31.
 - **Status:** Approved (2026-12-08).
 
+### Search decisions
+
+These decisions come from the Clarify step of the search feature ([specs/search-instruments/spec.md](specs/search-instruments/spec.md)). The contract and validation decisions of that feature (Q15 to Q18) are recorded in the spec itself.
+
+#### D40 — Letter case in the search
+- **Decision:**
+  - The case-insensitive matching of D14 follows Unicode simple case mapping, for every letter, including accented letters and `ñ`: `Compañía` matches `COMPAÑÍA`.
+  - Matching stays accent-sensitive (D15): `Compania` does not match `Compañía`.
+  - The result does not depend on the database's default collation.
+  - **Limitations:** simple case mapping is one character to one character, so multi-character equivalences (`ß` and `SS`) do not match; and there is no Unicode normalization, so a precomposed character and its decomposed form (NFC and NFD) do not match.
+- **Rationale:** Instrument names are Spanish, and D14 would be incomplete if `Ñ` and `ñ` differed. Under a database's default collation, case-insensitive matching depends on the platform's locale: on PostgreSQL 18.7 it covered non-ASCII letters with a default of `en_US.utf8` but not with `C`. The predefined collation `pg_c_utf8` applies Unicode simple case mapping on every platform, with no extension, migration or dependency. Evidence: search spec, section 7.
+- **Status:** Approved (2026-12-08). Refines D14 and D15.
+
 ## 2. Assumptions
 
 | Id | Assumption | Status |
@@ -331,3 +344,8 @@ These do not block the requirements. Each is decided in the Clarify step of the 
 | Q12 | Portfolio: format and range of `userId`. | **Resolved (2026-12-08):** canonical decimal, 1 to 2147483647 (portfolio spec). |
 | Q13 | Latest `close` equal to zero or negative. | **Resolved (2026-12-08): D38.** |
 | Q14 | Criterion for emitting a value as an exact JSON number (ADR 0002). | **Resolved (2026-12-08):** ADR 0002, implementation note on the JSON number check. |
+| Q15 | Search: endpoint path and parameter name. | **Resolved (2026-12-08):** `GET /instruments?query={text}` (search spec). |
+| Q16 | Search: response shape and fields. | **Resolved (2026-12-08):** `{ "instruments": [...] }` with `id`, `ticker`, `name` and `type`; no prices (search spec). |
+| Q17 | Search: order of the results. | **Resolved (2026-12-08):** `id` ascending (search spec). |
+| Q18 | Search: normalization and limits of the query. | **Resolved (2026-12-08):** a single string; no `Cc` character, checked before trimming; `String.prototype.trim()`; not empty; at most 255 code points (search spec). |
+| Q19 | Search: letter case of non-ASCII letters. | **Resolved (2026-12-08): D40.** |

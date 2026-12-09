@@ -64,7 +64,7 @@ Pending items are marked as such and must be approved before they are specified.
 
 | Id | Requirement | Origin |
 |---|---|---|
-| FR-2.1 | A single text query returns the instruments whose ticker or name contains it, case-insensitively. | `[C][D14]` |
+| FR-2.1 | A single text query returns the instruments whose ticker or name contains it, case-insensitively. | `[C][D14][D40]` |
 | FR-2.2 | Instruments of type `MONEDA` are never returned. | `[D15]` |
 | FR-2.3 | An empty or missing query is an invalid request. | `[D15]` |
 | FR-2.4 | A query with no matches returns an empty list. | `[Derived]` |
@@ -190,6 +190,8 @@ All criteria are verified with test data created by the tests themselves. None d
 - **AC-SR-03** — A query matching only the `MONEDA` instrument returns an empty list.
 - **AC-SR-04** — An empty or missing query is refused as an invalid request.
 - **AC-SR-05** — A query without matches returns an empty list.
+
+AC-SR-06 to AC-SR-20, from the Clarify step, are in the [search spec](specs/search-instruments/spec.md), section 9.
 
 ### Order submission
 
