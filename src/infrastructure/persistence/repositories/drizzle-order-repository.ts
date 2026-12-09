@@ -1,9 +1,11 @@
 import { asc, eq } from 'drizzle-orm';
 import type { OrderRepository } from '../../../application/ports/order-repository.js';
+import type { NewOrder, OrderWriter } from '../../../application/ports/order-writer.js';
 import type { AccountOrder } from '../../../domain/account/account-state.js';
 import { parseOrderSide, parseOrderStatus } from '../../../domain/order/order-attributes.js';
 import { Money } from '../../../domain/shared/money.js';
 import { orders } from '../schema.js';
+import { toIntegerColumn, toNumericText } from './column-values.js';
 import type { TransactionBinding } from './transaction-binding.js';
 
 /** An order row as selected: only the columns the derivation needs. */
@@ -29,7 +31,8 @@ export class InvalidStoredDataError extends Error {
   }
 }
 
-export class DrizzleOrderRepository implements OrderRepository {
+/** Reads the order history and creates orders, always through the transaction's binding. */
+export class DrizzleOrderRepository implements OrderRepository, OrderWriter {
   constructor(private readonly binding: TransactionBinding) {}
 
   /** `datetime` orders the rows but is never selected (audit PERS-03). */
@@ -47,6 +50,32 @@ export class DrizzleOrderRepository implements OrderRepository {
       .where(eq(orders.userId, userId))
       .orderBy(asc(orders.datetime), asc(orders.id));
     return rows.map(toAccountOrder);
+  }
+
+  /**
+   * The id and `datetime` come back through Drizzle's `returning`, the same
+   * mapping a later read uses: a UTC round trip with millisecond precision,
+   * whatever the process time zone (PERS-03).
+   */
+  async insert(order: NewOrder): Promise<{ readonly id: number; readonly datetime: Date }> {
+    const [row] = await this.binding
+      .transaction()
+      .insert(orders)
+      .values({
+        userId: order.userId,
+        instrumentId: order.instrumentId,
+        side: order.side,
+        type: order.type,
+        status: order.status,
+        size: toIntegerColumn(order.size),
+        price: toNumericText(order.price),
+        datetime: order.datetime,
+      })
+      .returning({ id: orders.id, datetime: orders.datetime });
+    if (row === undefined) {
+      throw new Error('the order insert returned no row');
+    }
+    return row;
   }
 }
 

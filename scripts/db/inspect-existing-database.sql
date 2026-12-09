@@ -32,9 +32,14 @@
 -- migrating.
 --
 -- Expectations: the baseline of database/database.sql plus migrations 0000 to
--- 0003. Update sections 3, 4, 5, 7 and 9 with every new migration. A
+-- 0005. Update the migration flags before section 3, and sections 3, 4, 5, 6,
+-- 7, 9 and 10, with every new migration. An object or a NOT NULL that a
+-- migration adds is PENDING while the history does not record that migration,
+-- and MISSING once it does: the migration ran but the object is gone. A
 -- constraint that a later migration redefines keeps its previous definition in
 -- section 4, so a database migrated only up to the earlier stage reads PENDING.
+-- Without a readable history every migration counts as not applied (section 7
+-- reports why).
 
 \set ON_ERROR_STOP on
 \set QUIET on
@@ -111,9 +116,41 @@ WHERE to_regclass('public.' || t.name) IS NOT NULL \gset
   \quit
 \endif
 
+-- Migration flags: whether the history records each migration, by its
+-- created_at, which is what the migrator compares (section 7). They decide
+-- PENDING or MISSING in sections 3, 4 and 5, and feed section 9. All false
+-- without a readable history. \gset unsets variables for NULL values, hence
+-- the coalesce.
+\set applied_0001 false
+\set applied_0002 false
+\set applied_0003 false
+\set applied_0004 false
+\set applied_0005 false
+SELECT coalesce((SELECT has_schema_privilege(n.oid, 'USAGE') AND has_table_privilege(c.oid, 'SELECT')
+                 FROM pg_namespace n
+                 JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = '__drizzle_migrations'
+                                AND c.relkind = 'r'
+                 WHERE n.nspname = 'drizzle'), false) AS history_readable \gset
+\if :history_readable
+  SELECT coalesce(bool_or(created_at = 1796682746113), false) AS applied_0001,
+         coalesce(bool_or(created_at = 1796682754668), false) AS applied_0002,
+         coalesce(bool_or(created_at = 1796816140180), false) AS applied_0003,
+         coalesce(bool_or(created_at = 1796823025566), false) AS applied_0004,
+         coalesce(bool_or(created_at = 1796823028768), false) AS applied_0005
+  FROM drizzle.__drizzle_migrations \gset
+\endif
+
 -- ---------------------------------------------------------------------------
-\echo '== 3. Columns: type, default and nullability (baseline vs. migrated)'
-WITH expected(table_name, column_name, data_type, nullable_baseline, nullable_migrated, serial) AS (
+\echo '== 3. Columns: type, collation, default and nullability (baseline vs. migrated)'
+-- stage: who creates the column; tightened_by: the migration that makes a
+-- baseline column NOT NULL; collation: NULL for the database default.
+WITH applied(stage, applied) AS (
+  -- The migration flags set before section 3.
+  VALUES ('0001', :'applied_0001'::boolean), ('0002', :'applied_0002'::boolean),
+         ('0003', :'applied_0003'::boolean), ('0004', :'applied_0004'::boolean),
+         ('0005', :'applied_0005'::boolean)
+),
+expected_baseline(table_name, column_name, data_type, nullable_baseline, nullable_migrated, serial) AS (
   VALUES
     ('users', 'id', 'integer', false, false, true),
     ('users', 'email', 'character varying(255)', true, true, false),
@@ -140,6 +177,23 @@ WITH expected(table_name, column_name, data_type, nullable_baseline, nullable_mi
     ('marketdata', 'previousclose', 'numeric(10,2)', true, true, false),
     ('marketdata', 'date', 'date', true, false, false)
 ),
+expected AS (
+  SELECT b.*, 'baseline' AS stage, NULL::text AS collation_name,
+         CASE WHEN b.nullable_baseline <> b.nullable_migrated
+              THEN CASE b.table_name WHEN 'orders' THEN '0001' WHEN 'marketdata' THEN '0002' END
+         END AS tightened_by
+  FROM expected_baseline b
+  UNION ALL
+  SELECT t.table_name, t.column_name, t.data_type, t.nullable_baseline, t.nullable_migrated,
+         false, '0005', t.collation_name, NULL
+  FROM (VALUES
+    ('order_submissions', 'userid', 'integer', false, false, NULL),
+    ('order_submissions', 'idempotency_key', 'character varying(255)', false, false, 'C'),
+    ('order_submissions', 'orderid', 'integer', false, false, NULL),
+    ('order_submissions', 'amount', 'numeric(10,2)', true, true, NULL),
+    ('order_submissions', 'status', 'character varying(20)', false, false, NULL)
+  ) t(table_name, column_name, data_type, nullable_baseline, nullable_migrated, collation_name)
+),
 actual AS (
   SELECT table_name::text,
          column_name::text,
@@ -149,27 +203,39 @@ actual AS (
            ELSE data_type
          END AS data_type,
          is_nullable = 'YES' AS nullable,
-         coalesce(column_default LIKE 'nextval(%', false) AS serial
+         coalesce(column_default LIKE 'nextval(%', false) AS serial,
+         collation_name::text AS collation_name
   FROM information_schema.columns
   WHERE table_schema = 'public'
-    AND table_name IN ('users', 'instruments', 'orders', 'marketdata')
+    AND table_name IN ('users', 'instruments', 'orders', 'marketdata', 'order_submissions')
 )
 SELECT coalesce(e.table_name, a.table_name) AS table_name,
        coalesce(e.column_name, a.column_name) AS column_name,
        a.data_type,
+       a.collation_name,
        a.nullable,
        CASE
-         WHEN a.column_name IS NULL THEN 'MISSING'
+         WHEN a.column_name IS NULL AND e.stage = 'baseline' THEN 'MISSING'
+         WHEN a.column_name IS NULL AND s.applied THEN 'MISSING (migration ' || e.stage || ' applied)'
+         WHEN a.column_name IS NULL THEN 'PENDING (migration ' || e.stage || ')'
          WHEN e.column_name IS NULL THEN 'REVIEW: extra column'
          WHEN a.data_type <> e.data_type THEN 'TYPE DIFFERS (expected ' || e.data_type || ')'
+         WHEN a.collation_name IS DISTINCT FROM e.collation_name
+           THEN 'COLLATION DIFFERS (expected ' || coalesce(e.collation_name, 'the default') || ')'
          WHEN a.serial <> e.serial THEN 'DEFAULT DIFFERS'
+         WHEN e.stage <> 'baseline' AND a.nullable <> e.nullable_migrated THEN 'NULLABILITY DIFFERS'
+         WHEN e.stage <> 'baseline' THEN 'OK (migrated)'
          WHEN a.nullable = e.nullable_baseline AND a.nullable = e.nullable_migrated THEN 'OK'
+         WHEN a.nullable = e.nullable_baseline AND t.applied
+           THEN 'MISSING NOT NULL (migration ' || e.tightened_by || ' applied)'
          WHEN a.nullable = e.nullable_baseline THEN 'OK (baseline)'
          WHEN a.nullable = e.nullable_migrated THEN 'OK (migrated)'
          ELSE 'NULLABILITY DIFFERS'
        END AS verdict
 FROM expected e
 FULL JOIN actual a ON a.table_name = e.table_name AND a.column_name = e.column_name
+LEFT JOIN applied s ON s.stage = e.stage
+LEFT JOIN applied t ON t.stage = e.tightened_by
 ORDER BY 1, 2;
 
 -- ---------------------------------------------------------------------------
@@ -177,7 +243,13 @@ ORDER BY 1, 2;
 -- NOT NULL constraints (kind "n" since PostgreSQL 18) are covered by section 3.
 -- previous_definition and redefined_by: the definition before a later
 -- migration redefined the constraint, and that migration.
-WITH expected(constraint_name, table_name, kind, columns, ref_table, ref_columns, definition, stage,
+WITH applied(stage, applied) AS (
+  -- The migration flags set before section 3.
+  VALUES ('0001', :'applied_0001'::boolean), ('0002', :'applied_0002'::boolean),
+         ('0003', :'applied_0003'::boolean), ('0004', :'applied_0004'::boolean),
+         ('0005', :'applied_0005'::boolean)
+),
+expected(constraint_name, table_name, kind, columns, ref_table, ref_columns, definition, stage,
               previous_definition, redefined_by) AS (
   VALUES
     ('users_pkey', 'users', 'p', '{id}', NULL, NULL, NULL, 'baseline', NULL, NULL),
@@ -198,7 +270,18 @@ WITH expected(constraint_name, table_name, kind, columns, ref_table, ref_columns
     ('orders_price_check', 'orders', 'c', '{price}', NULL, NULL,
      $$CHECK (((price > (0)::numeric) AND (price <> 'NaN'::numeric)))$$, '0001',
      $$CHECK ((price > (0)::numeric))$$, '0003'),
-    ('marketdata_instrumentid_date_key', 'marketdata', 'u', '{instrumentid,date}', NULL, NULL, NULL, '0002', NULL, NULL)
+    ('marketdata_instrumentid_date_key', 'marketdata', 'u', '{instrumentid,date}', NULL, NULL, NULL, '0002', NULL, NULL),
+    -- The target of the composite foreign key of order_submissions (ADR 0007).
+    ('orders_userid_id_key', 'orders', 'u', '{userid,id}', NULL, NULL, NULL, '0004', NULL, NULL),
+    ('order_submissions_pkey', 'order_submissions', 'p', '{userid,idempotency_key}', NULL, NULL, NULL, '0005', NULL, NULL),
+    ('order_submissions_orderid_key', 'order_submissions', 'u', '{orderid}', NULL, NULL, NULL, '0005', NULL, NULL),
+    ('order_submissions_userid_orderid_fkey', 'order_submissions', 'f', '{userid,orderid}', 'orders', '{userid,id}', NULL, '0005', NULL, NULL),
+    ('order_submissions_idempotency_key_check', 'order_submissions', 'c', '{idempotency_key}', NULL, NULL,
+     $$CHECK (((idempotency_key)::text ~ '^[A-Za-z0-9._~-]{1,255}$'::text))$$, '0005', NULL, NULL),
+    ('order_submissions_amount_check', 'order_submissions', 'c', '{amount}', NULL, NULL,
+     $$CHECK (((amount IS NULL) OR ((amount > (0)::numeric) AND (amount <> 'NaN'::numeric))))$$, '0005', NULL, NULL),
+    ('order_submissions_status_check', 'order_submissions', 'c', '{status}', NULL, NULL,
+     $$CHECK (((status)::text = ANY ((ARRAY['NEW'::character varying, 'FILLED'::character varying, 'REJECTED'::character varying])::text[])))$$, '0005', NULL, NULL)
 ),
 actual AS (
   SELECT con.conname::text AS constraint_name,
@@ -214,8 +297,10 @@ actual AS (
          pg_get_constraintdef(con.oid) AS definition,
          con.convalidated AS validated
   FROM pg_constraint con
+  -- to_regclass: NULL, and no error, before migration 0005 creates the table.
   WHERE con.conrelid IN ('public.users'::regclass, 'public.instruments'::regclass,
-                         'public.orders'::regclass, 'public.marketdata'::regclass)
+                         'public.orders'::regclass, 'public.marketdata'::regclass,
+                         to_regclass('public.order_submissions'))
     AND con.contype <> 'n'
 ),
 normalized AS (
@@ -227,9 +312,13 @@ normalized AS (
          regexp_replace(regexp_replace(lower(a.definition), ' not valid$', ''),
                         '::[a-z ]+(\[\])?|[()[:space:]]', '', 'g') AS actual_def,
          regexp_replace(lower(e.definition), '::[a-z ]+(\[\])?|[()[:space:]]', '', 'g') AS expected_def,
-         regexp_replace(lower(e.previous_definition), '::[a-z ]+(\[\])?|[()[:space:]]', '', 'g') AS previous_def
+         regexp_replace(lower(e.previous_definition), '::[a-z ]+(\[\])?|[()[:space:]]', '', 'g') AS previous_def,
+         coalesce(s.applied, false) AS stage_applied,
+         coalesce(r.applied, false) AS redefinition_applied
   FROM expected e
   FULL JOIN actual a ON a.constraint_name = e.constraint_name AND a.table_name = e.table_name
+  LEFT JOIN applied s ON s.stage = e.stage
+  LEFT JOIN applied r ON r.stage = e.redefined_by
 )
 SELECT coalesce(constraint_name, actual_name) AS constraint_name,
        coalesce(table_name, '') AS table_name,
@@ -237,11 +326,13 @@ SELECT coalesce(constraint_name, actual_name) AS constraint_name,
        CASE
          WHEN constraint_name IS NULL THEN 'REVIEW: extra constraint (' || actual_kind || ')'
          WHEN actual_name IS NULL AND stage = 'baseline' THEN 'MISSING'
+         WHEN actual_name IS NULL AND stage_applied THEN 'MISSING (migration ' || stage || ' applied)'
          WHEN actual_name IS NULL THEN 'PENDING (migration ' || stage || ')'
          WHEN actual_kind <> kind OR actual_columns <> columns
               OR actual_ref_table IS DISTINCT FROM ref_table
               OR actual_ref_columns IS DISTINCT FROM ref_columns THEN 'DIFFERS'
          WHEN definition IS NOT NULL AND actual_def <> expected_def AND actual_def = previous_def
+              AND NOT redefinition_applied
            THEN 'PENDING (migration ' || redefined_by || ' redefines it)'
          WHEN definition IS NOT NULL AND actual_def <> expected_def THEN 'DEFINITION DIFFERS'
          WHEN NOT actual_validated THEN 'NOT VALID: existing rows were not checked'
@@ -253,14 +344,23 @@ ORDER BY 2, 1;
 
 -- ---------------------------------------------------------------------------
 \echo '== 5. Indexes'
-WITH expected(index_name, table_name, columns, is_unique, stage) AS (
+WITH applied(stage, applied) AS (
+  -- The migration flags set before section 3.
+  VALUES ('0001', :'applied_0001'::boolean), ('0002', :'applied_0002'::boolean),
+         ('0003', :'applied_0003'::boolean), ('0004', :'applied_0004'::boolean),
+         ('0005', :'applied_0005'::boolean)
+),
+expected(index_name, table_name, columns, is_unique, stage) AS (
   VALUES
     ('users_pkey', 'users', '{id}', true, 'baseline'),
     ('instruments_pkey', 'instruments', '{id}', true, 'baseline'),
     ('orders_pkey', 'orders', '{id}', true, 'baseline'),
     ('marketdata_pkey', 'marketdata', '{id}', true, 'baseline'),
     ('orders_userid_datetime_id_idx', 'orders', '{userid,datetime,id}', false, '0001'),
-    ('marketdata_instrumentid_date_key', 'marketdata', '{instrumentid,date}', true, '0002')
+    ('marketdata_instrumentid_date_key', 'marketdata', '{instrumentid,date}', true, '0002'),
+    ('orders_userid_id_key', 'orders', '{userid,id}', true, '0004'),
+    ('order_submissions_pkey', 'order_submissions', '{userid,idempotency_key}', true, '0005'),
+    ('order_submissions_orderid_key', 'order_submissions', '{orderid}', true, '0005')
 ),
 actual AS (
   SELECT ic.relname::text AS index_name,
@@ -274,7 +374,8 @@ actual AS (
   FROM pg_index i
   JOIN pg_class ic ON ic.oid = i.indexrelid
   WHERE i.indrelid IN ('public.users'::regclass, 'public.instruments'::regclass,
-                       'public.orders'::regclass, 'public.marketdata'::regclass)
+                       'public.orders'::regclass, 'public.marketdata'::regclass,
+                       to_regclass('public.order_submissions'))
 )
 SELECT coalesce(e.index_name, a.index_name) AS index_name,
        coalesce(e.table_name, a.table_name) AS table_name,
@@ -282,6 +383,7 @@ SELECT coalesce(e.index_name, a.index_name) AS index_name,
        CASE
          WHEN e.index_name IS NULL THEN 'REVIEW: extra index'
          WHEN a.index_name IS NULL AND e.stage = 'baseline' THEN 'MISSING'
+         WHEN a.index_name IS NULL AND s.applied THEN 'MISSING (migration ' || e.stage || ' applied)'
          WHEN a.index_name IS NULL THEN 'PENDING (migration ' || e.stage || ')'
          WHEN a.columns <> e.columns OR a.is_unique <> e.is_unique
               OR a.partial_or_expression THEN 'DIFFERS'
@@ -291,6 +393,7 @@ SELECT coalesce(e.index_name, a.index_name) AS index_name,
        END AS verdict
 FROM expected e
 FULL JOIN actual a ON a.index_name = e.index_name
+LEFT JOIN applied s ON s.stage = e.stage
 ORDER BY 2, 1;
 
 -- ---------------------------------------------------------------------------
@@ -307,18 +410,20 @@ SELECT CASE c.relkind WHEN 'r' THEN 'table' WHEN 'v' THEN 'view' WHEN 'm' THEN '
 FROM pg_class c
 WHERE c.relnamespace = 'public'::regnamespace
   AND c.relkind IN ('r', 'v', 'm', 'p', 'f')
-  AND c.relname NOT IN ('users', 'instruments', 'orders', 'marketdata')
+  AND c.relname NOT IN ('users', 'instruments', 'orders', 'marketdata', 'order_submissions')
 UNION ALL
 SELECT 'trigger', t.tgname::text, 'REVIEW'
 FROM pg_trigger t
 WHERE NOT t.tgisinternal
   AND t.tgrelid IN ('public.users'::regclass, 'public.instruments'::regclass,
-                    'public.orders'::regclass, 'public.marketdata'::regclass)
+                    'public.orders'::regclass, 'public.marketdata'::regclass,
+                    to_regclass('public.order_submissions'))
 UNION ALL
 SELECT 'policy', p.polname::text, 'REVIEW'
 FROM pg_policy p
 WHERE p.polrelid IN ('public.users'::regclass, 'public.instruments'::regclass,
-                     'public.orders'::regclass, 'public.marketdata'::regclass)
+                     'public.orders'::regclass, 'public.marketdata'::regclass,
+                     to_regclass('public.order_submissions'))
 UNION ALL
 SELECT 'extension', e.extname::text, 'INFO'
 FROM pg_extension e
@@ -358,7 +463,9 @@ LEFT JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = '__drizzle_migrat
         ('0000_baseline', 1796682630143::bigint, '5c0e6c06c0cb52d1376a17fe9b8c16d47ec2880714ebe4dcd6c8826fdd814117'),
         ('0001_orders_integrity', 1796682746113::bigint, 'a9852e31b8f56ee9ff6ad2878ed36f5166fba19be6258b4249703896cfb5296c'),
         ('0002_marketdata_integrity', 1796682754668::bigint, '7e57ff240daab5327fdd250688bd599edf93927a5b6aa0532e3fe76329ac7059'),
-        ('0003_orders_price_not_nan', 1796816140180::bigint, '00046ef3fb8a8c46d98bf3ab2b2aa31da8f67a24d5622b289b8168d6dae761b3')
+        ('0003_orders_price_not_nan', 1796816140180::bigint, '00046ef3fb8a8c46d98bf3ab2b2aa31da8f67a24d5622b289b8168d6dae761b3'),
+        ('0004_orders_userid_id_key', 1796823025566::bigint, 'f97c2c06fab4d5d668a4139a91a27557fddc8f5ccf93fb58c29d3db720c670bf'),
+        ('0005_order_submissions', 1796823028768::bigint, '4ad590d80997a41b41ee26bed63c4d4c21a21799747a2587a73bf56b1f5dfc51')
     ),
     applied AS (
       SELECT id, hash, created_at FROM drizzle.__drizzle_migrations
@@ -467,7 +574,16 @@ FROM o, m, LATERAL (VALUES
   ('orders.price is NaN', '0003', o.price_nan),
   ('marketdata.instrumentid IS NULL', '0002', m.instrumentid_null),
   ('marketdata.date IS NULL', '0002', m.date_null),
-  ('marketdata duplicate (instrumentid, date)', '0002', m.duplicate_instrument_dates)
+  ('marketdata duplicate (instrumentid, date)', '0002', m.duplicate_instrument_dates),
+  -- 0004 cannot fail on data (id is already unique) and 0005 creates an empty
+  -- table, but both fail if their objects already exist without the migration.
+  ('orders_userid_id_key exists without migration 0004', '0004',
+   CASE WHEN NOT :'applied_0004'::boolean AND EXISTS (
+          SELECT 1 FROM pg_constraint WHERE conname = 'orders_userid_id_key'
+            AND conrelid = 'public.orders'::regclass) THEN 1 ELSE 0 END::bigint),
+  ('order_submissions exists without migration 0005', '0005',
+   CASE WHEN NOT :'applied_0005'::boolean AND to_regclass('public.order_submissions') IS NOT NULL
+        THEN 1 ELSE 0 END::bigint)
 ) c(check_name, migration, violations);
 
 -- ---------------------------------------------------------------------------
@@ -476,6 +592,13 @@ SELECT 'users' AS table_name, count(*) AS row_count FROM public.users
 UNION ALL SELECT 'instruments', count(*) FROM public.instruments
 UNION ALL SELECT 'orders', count(*) FROM public.orders
 UNION ALL SELECT 'marketdata', count(*) FROM public.marketdata;
+
+SELECT to_regclass('public.order_submissions') IS NOT NULL AS has_order_submissions \gset
+\if :has_order_submissions
+  SELECT 'order_submissions' AS table_name, count(*) AS row_count FROM public.order_submissions;
+\else
+  \echo 'order_submissions: not created yet (migration 0005 pending).'
+\endif
 
 ROLLBACK;
 \echo '== Done: read-only transaction rolled back.'

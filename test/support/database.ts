@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
@@ -9,8 +9,11 @@ import { silentLogger } from './silent-logger.js';
 
 const BASELINE_FILE = new URL('../../database/database.sql', import.meta.url);
 
-/** Data tables, in an order compatible with their foreign keys. */
+/** Data tables with an id sequence, in an order compatible with their foreign keys. */
 export const DATA_TABLES = ['orders', 'marketdata', 'instruments', 'users'] as const;
+
+/** Every table the data tests write, in an order compatible with their foreign keys. */
+const TRUNCATED_TABLES = ['order_submissions', ...DATA_TABLES] as const;
 
 /** Runs database/database.sql (schema and seed) on an empty database. */
 export async function applyBaseline(databaseUrl: string): Promise<void> {
@@ -34,12 +37,28 @@ export async function applyMigrations(databaseUrl: string): Promise<void> {
  * temporary copy of the folder whose journal ends at `lastTag`.
  */
 export async function applyMigrationsUpTo(databaseUrl: string, lastTag: string): Promise<void> {
+  await applyMigrationsCopy(databaseUrl, { lastTag });
+}
+
+/**
+ * Runs Drizzle's migrator on a temporary copy of the migrations folder, never
+ * on the folder itself: the journal ends at `lastTag` (by default, the last
+ * migration), and `rewrite` may change the SQL of any copied migration, for
+ * example to make it fail on purpose.
+ */
+export async function applyMigrationsCopy(
+  databaseUrl: string,
+  options: { lastTag?: string; rewrite?: (tag: string, sql: string) => string } = {},
+): Promise<void> {
   const journal = JSON.parse(
     await readFile(join(MIGRATIONS_FOLDER, 'meta', '_journal.json'), 'utf8'),
   ) as { entries: { tag: string }[] };
-  const last = journal.entries.findIndex((entry) => entry.tag === lastTag);
+  const last =
+    options.lastTag === undefined
+      ? journal.entries.length - 1
+      : journal.entries.findIndex((entry) => entry.tag === options.lastTag);
   if (last < 0) {
-    throw new Error(`Unknown migration: ${lastTag}`);
+    throw new Error(`Unknown migration: ${String(options.lastTag)}`);
   }
   const entries = journal.entries.slice(0, last + 1);
 
@@ -48,7 +67,8 @@ export async function applyMigrationsUpTo(databaseUrl: string, lastTag: string):
     await mkdir(join(folder, 'meta'));
     await writeFile(join(folder, 'meta', '_journal.json'), JSON.stringify({ ...journal, entries }));
     for (const { tag } of entries) {
-      await copyFile(join(MIGRATIONS_FOLDER, `${tag}.sql`), join(folder, `${tag}.sql`));
+      const sql = await readFile(join(MIGRATIONS_FOLDER, `${tag}.sql`), 'utf8');
+      await writeFile(join(folder, `${tag}.sql`), options.rewrite?.(tag, sql) ?? sql);
     }
     const database = createDatabase({ url: databaseUrl, poolMax: 1, logger: silentLogger() });
     try {
@@ -68,12 +88,13 @@ export async function initializeDatabase(databaseUrl: string): Promise<void> {
 }
 
 /**
- * Empties every data table and restarts its id sequence, so tests never see
- * the seed and always create their own data (ADR 0003, ADR 0006).
+ * Empties every data table, order identities included, and restarts the id
+ * sequences, so tests never see the seed and always create their own data
+ * (ADR 0003, ADR 0006).
  */
 export async function truncateDataTables(databaseUrl: string): Promise<void> {
   await withClient(databaseUrl, (client) =>
-    client.query(`TRUNCATE TABLE ${DATA_TABLES.join(', ')} RESTART IDENTITY CASCADE`),
+    client.query(`TRUNCATE TABLE ${TRUNCATED_TABLES.join(', ')} RESTART IDENTITY CASCADE`),
   );
 }
 

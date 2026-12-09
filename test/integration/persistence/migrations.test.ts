@@ -8,6 +8,7 @@ import * as schema from '../../../src/infrastructure/persistence/schema.js';
 import {
   applyBaseline,
   applyMigrations,
+  applyMigrationsCopy,
   applyMigrationsUpTo,
   createScratchDatabase,
   DATA_TABLES,
@@ -227,6 +228,8 @@ describe('Drizzle schema matches the database', () => {
     [/^integer$/, () => 'integer'],
     [/^numeric\((\d+), ?(\d+)\)$/, (m) => `numeric(${m[1]},${m[2]})`],
     [/^varchar\((\d+)\)$/, (m) => `character varying(${m[1]})`],
+    // The customType of order_submissions.idempotency_key (T8).
+    [/^varchar\((\d+)\) COLLATE "C"$/, (m) => `character varying(${m[1]}) COLLATE "C"`],
     [/^timestamp$/, () => 'timestamp without time zone'],
     [/^date$/, () => 'date'],
   ];
@@ -271,22 +274,26 @@ describe('Drizzle schema matches the database', () => {
           character_maximum_length: number | null;
           numeric_precision: number | null;
           numeric_scale: number | null;
+          collation_name: string | null;
         }>(
           `SELECT column_name, data_type, is_nullable, character_maximum_length,
-                  numeric_precision, numeric_scale
+                  numeric_precision, numeric_scale, collation_name
            FROM information_schema.columns
            WHERE table_schema = 'public' AND table_name = $1`,
           [config.name],
         );
+        // collation_name is NULL for the database default; any other collation
+        // is part of the type, so a column that loses or gains one differs.
         return result.rows
           .map((row) => ({
             name: row.column_name,
             type:
-              row.data_type === 'character varying'
+              (row.data_type === 'character varying'
                 ? `character varying(${row.character_maximum_length})`
                 : row.data_type === 'numeric'
                   ? `numeric(${row.numeric_precision},${row.numeric_scale})`
-                  : row.data_type,
+                  : row.data_type) +
+              (row.collation_name === null ? '' : ` COLLATE "${row.collation_name}"`),
             nullable: row.is_nullable === 'YES',
           }))
           .sort((a, b) => a.name.localeCompare(b.name));
@@ -527,3 +534,335 @@ describe('migration 0003: orders.price excludes NaN (PF-01, ADR 0006)', () => {
     });
   });
 });
+
+describe('order_submissions: identity constraints (ADR 0007, migrations 0004 and 0005)', () => {
+  let userA: number;
+  let userB: number;
+  let orderA: number;
+  let otherOrderA: number;
+  let orderB: number;
+
+  async function insertUser(client: pg.Client): Promise<number> {
+    const result = await client.query<{ id: number }>(
+      'INSERT INTO users (email) VALUES (NULL) RETURNING id',
+    );
+    return Number(result.rows[0]?.id);
+  }
+
+  async function insertOrderFor(client: pg.Client, userId: number): Promise<number> {
+    const result = await client.query<{ id: number }>(
+      `INSERT INTO orders (instrumentid, userid, size, price, side, type, status, datetime)
+       SELECT min(id), $1, 1, 10.00, 'BUY', 'LIMIT', 'NEW', now() FROM instruments
+       RETURNING id`,
+      [userId],
+    );
+    return Number(result.rows[0]?.id);
+  }
+
+  beforeEach(async () => {
+    await truncateDataTables(databaseUrl);
+    await withClient(databaseUrl, async (client) => {
+      await client.query(
+        `INSERT INTO instruments (ticker, name, type) VALUES ('TST', 'T', 'ACCIONES')`,
+      );
+      userA = await insertUser(client);
+      userB = await insertUser(client);
+      orderA = await insertOrderFor(client, userA);
+      otherOrderA = await insertOrderFor(client, userA);
+      orderB = await insertOrderFor(client, userB);
+    });
+  });
+
+  interface Identity {
+    userId: number;
+    key: string;
+    orderId: number;
+    amount?: string | null;
+    status?: string;
+  }
+
+  function insertIdentity(identity: Identity): Promise<unknown> {
+    return withClient(databaseUrl, (client) =>
+      client.query(
+        `INSERT INTO order_submissions (userid, idempotency_key, orderid, amount, status)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          identity.userId,
+          identity.key,
+          identity.orderId,
+          identity.amount ?? null,
+          identity.status ?? 'NEW',
+        ],
+      ),
+    );
+  }
+
+  /** The SQLSTATE and constraint of a failed statement, or undefined if it succeeded. */
+  async function violation(
+    work: () => Promise<unknown>,
+  ): Promise<{ code?: string; constraint?: string } | undefined> {
+    try {
+      await work();
+      return undefined;
+    } catch (error) {
+      const { code, constraint } = error as { code?: string; constraint?: string };
+      return { code, ...(constraint === undefined ? {} : { constraint }) };
+    }
+  }
+
+  it('declares idempotency_key with the collation "C"', async () => {
+    const result = await withClient(databaseUrl, (client) =>
+      client.query<{ collation_name: string | null }>(
+        `SELECT collation_name FROM information_schema.columns
+         WHERE table_schema = 'public' AND table_name = 'order_submissions'
+           AND column_name = 'idempotency_key'`,
+      ),
+    );
+    expect(result.rows).toEqual([{ collation_name: 'C' }]);
+  });
+
+  it('accepts an identity in quantity mode (NULL amount) and one in amount mode', async () => {
+    expect(
+      await violation(() => insertIdentity({ userId: userA, key: 'k-1', orderId: orderA })),
+    ).toBeUndefined();
+    expect(
+      await violation(() =>
+        insertIdentity({ userId: userA, key: 'k-2', orderId: otherOrderA, amount: '0.01' }),
+      ),
+    ).toBeUndefined();
+  });
+
+  it('allows the same key for different users', async () => {
+    await insertIdentity({ userId: userA, key: 'shared-key', orderId: orderA });
+    expect(
+      await violation(() => insertIdentity({ userId: userB, key: 'shared-key', orderId: orderB })),
+    ).toBeUndefined();
+  });
+
+  it('rejects a repeated key for the same user (primary key)', async () => {
+    await insertIdentity({ userId: userA, key: 'repeated', orderId: orderA });
+    expect(
+      await violation(() =>
+        insertIdentity({ userId: userA, key: 'repeated', orderId: otherOrderA }),
+      ),
+    ).toEqual({ code: '23505', constraint: 'order_submissions_pkey' });
+  });
+
+  it('compares keys with case: keys that differ only in case are different identities', async () => {
+    await insertIdentity({ userId: userA, key: 'Key-A', orderId: orderA });
+    expect(
+      await violation(() => insertIdentity({ userId: userA, key: 'key-a', orderId: otherOrderA })),
+    ).toBeUndefined();
+    const found = await withClient(databaseUrl, (client) =>
+      client.query<{ orderid: number }>(
+        `SELECT orderid FROM order_submissions WHERE userid = $1 AND idempotency_key = $2`,
+        [userA, 'KEY-A'],
+      ),
+    );
+    expect(found.rows).toEqual([]);
+  });
+
+  it('binds an order to one identity only', async () => {
+    await insertIdentity({ userId: userA, key: 'first', orderId: orderA });
+    expect(
+      await violation(() => insertIdentity({ userId: userA, key: 'second', orderId: orderA })),
+    ).toEqual({ code: '23505', constraint: 'order_submissions_orderid_key' });
+  });
+
+  it("rejects an identity bound to another user's order (composite foreign key)", async () => {
+    expect(
+      await violation(() => insertIdentity({ userId: userA, key: 'cross-user', orderId: orderB })),
+    ).toEqual({ code: '23503', constraint: 'order_submissions_userid_orderid_fkey' });
+  });
+
+  it('rejects an identity bound to a missing order', async () => {
+    expect(
+      await violation(() =>
+        insertIdentity({ userId: userA, key: 'missing', orderId: orderB + 1000 }),
+      ),
+    ).toEqual({ code: '23503', constraint: 'order_submissions_userid_orderid_fkey' });
+  });
+
+  it.each([
+    ['an empty key', ''],
+    ['a space', 'two words'],
+    ['a quote', 'quoted"key'],
+    ['a comma', 'a,b'],
+    ['a non-ASCII letter', 'año'],
+    ['a slash', 'a/b'],
+  ])('rejects a key with %s (format check)', async (_case, key) => {
+    expect(await violation(() => insertIdentity({ userId: userA, key, orderId: orderA }))).toEqual({
+      code: '23514',
+      constraint: 'order_submissions_idempotency_key_check',
+    });
+  });
+
+  it('accepts every allowed character and 255 characters; 256 do not fit the column', async () => {
+    const allowed = 'AZaz09._~-';
+    expect(
+      await violation(() => insertIdentity({ userId: userA, key: allowed, orderId: orderA })),
+    ).toBeUndefined();
+    const longest = 'k'.repeat(255);
+    expect(
+      await violation(() => insertIdentity({ userId: userA, key: longest, orderId: otherOrderA })),
+    ).toBeUndefined();
+    expect(
+      await violation(() =>
+        insertIdentity({ userId: userB, key: 'k'.repeat(256), orderId: orderB }),
+      ),
+    ).toEqual({ code: '22001' });
+  });
+
+  it.each([
+    ['zero', '0'],
+    ['negative', '-1.00'],
+    ['NaN', 'NaN'],
+    ['NaN in lowercase', 'nan'],
+  ])('rejects a %s amount (amount check)', async (_case, amount) => {
+    expect(
+      await violation(() =>
+        insertIdentity({ userId: userA, key: 'amount', orderId: orderA, amount }),
+      ),
+    ).toEqual({ code: '23514', constraint: 'order_submissions_amount_check' });
+  });
+
+  it.each(['NEW', 'FILLED', 'REJECTED'])('accepts the original status %s', async (status) => {
+    expect(
+      await violation(() =>
+        insertIdentity({ userId: userA, key: 'status', orderId: orderA, status }),
+      ),
+    ).toBeUndefined();
+  });
+
+  it.each(['CANCELLED', 'PENDING', 'new'])(
+    'rejects the original status %s (status check)',
+    async (status) => {
+      expect(
+        await violation(() =>
+          insertIdentity({ userId: userA, key: 'status', orderId: orderA, status }),
+        ),
+      ).toEqual({ code: '23514', constraint: 'order_submissions_status_check' });
+    },
+  );
+
+  it.each(['userid', 'idempotency_key', 'orderid', 'status'])(
+    'rejects a NULL %s (not-null violation)',
+    async (column) => {
+      const values: Record<string, unknown> = {
+        userid: userA,
+        idempotency_key: 'null-check',
+        orderid: orderA,
+        status: 'NEW',
+      };
+      values[column] = null;
+      const state = await violation(() =>
+        withClient(databaseUrl, (client) =>
+          client.query(
+            `INSERT INTO order_submissions (userid, idempotency_key, orderid, status)
+             VALUES ($1, $2, $3, $4)`,
+            [values['userid'], values['idempotency_key'], values['orderid'], values['status']],
+          ),
+        ),
+      );
+      expect(state?.code).toBe('23502');
+    },
+  );
+});
+
+describe('migrations 0004 and 0005: order identities (ADR 0007)', () => {
+  const PREVIOUS_STAGE = '0003_orders_price_not_nan';
+
+  it('migrates a database at 0003, leaves its data untouched and creates no identity for existing orders', async () => {
+    const url = await createScratchDatabase(databaseUrl, `scratch_identity_${Date.now()}`);
+    await applyBaseline(url);
+    await applyMigrationsUpTo(url, PREVIOUS_STAGE);
+
+    const before = await withClient(url, async (client) => {
+      await insertOwnOrder(client, '12.34');
+      expect(await appliedMigrationCount(client)).toBe(4);
+      const table = await client.query(`SELECT to_regclass('public.order_submissions') AS t`);
+      expect(table.rows).toEqual([{ t: null }]);
+      return dataFingerprint(client);
+    });
+
+    await applyMigrations(url);
+
+    await withClient(url, async (client) => {
+      expect(await appliedMigrationCount(client)).toBe((await journalTags()).length);
+      expect(await dataFingerprint(client)).toEqual(before);
+      const identities = await client.query<{ n: number }>(
+        'SELECT count(*)::int AS n FROM order_submissions',
+      );
+      expect(identities.rows).toEqual([{ n: 0 }]);
+      const unique = await client.query<{ definition: string }>(
+        `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
+         WHERE conname = 'orders_userid_id_key' AND conrelid = 'public.orders'::regclass`,
+      );
+      expect(unique.rows).toEqual([{ definition: 'UNIQUE (userid, id)' }]);
+    });
+  });
+
+  /**
+   * U5-01: a failure in 0005 also undoes 0004, because Drizzle's migrator runs
+   * every pending migration in one transaction. The failure is a statement
+   * appended to a disposable copy of 0005. It first checks that 0004 and the
+   * statements of 0005 before it did run, raising P0002 otherwise, and then
+   * raises P0001: only P0001 proves the failure happened after them.
+   */
+  it('U5-01: undoes 0004 and 0005 together when 0005 fails after 0004 ran', async () => {
+    const url = await createScratchDatabase(databaseUrl, `scratch_atomic_${Date.now()}`);
+    await applyBaseline(url);
+    await applyMigrationsUpTo(url, PREVIOUS_STAGE);
+    const before = await withClient(url, async (client) => {
+      await insertOwnOrder(client, '12.34');
+      return { data: await dataFingerprint(client), history: await migrationHistory(client) };
+    });
+    expect(before.history).toHaveLength(4);
+    const FAILURE = `--> statement-breakpoint
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'orders_userid_id_key')
+     OR to_regclass('public.order_submissions') IS NULL THEN
+    RAISE EXCEPTION 'the earlier statements did not run' USING ERRCODE = 'P0002';
+  END IF;
+  RAISE EXCEPTION 'controlled failure in 0005' USING ERRCODE = 'P0001';
+END $$;`;
+
+    const error = await applyMigrationsCopy(url, {
+      rewrite: (tag, sql) => (tag === '0005_order_submissions' ? `${sql}\n${FAILURE}` : sql),
+    }).then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+
+    expect(error, 'the migration must fail').toBeDefined();
+    expect(sqlStateOf(error)).toBe('P0001');
+    await withClient(url, async (client) => {
+      const objects = await client.query(
+        `SELECT to_regclass('public.order_submissions') AS submissions_table,
+                (SELECT count(*)::int FROM pg_constraint
+                 WHERE conname = 'orders_userid_id_key') AS unique_constraints`,
+      );
+      expect(objects.rows).toEqual([{ submissions_table: null, unique_constraints: 0 }]);
+      expect(await migrationHistory(client)).toEqual(before.history);
+      expect(await dataFingerprint(client)).toEqual(before.data);
+    });
+
+    // Nothing was left half applied: the real migrations then apply cleanly.
+    await applyMigrations(url);
+    await withClient(url, async (client) => {
+      expect(await migrationHistory(client)).toHaveLength((await journalTags()).length);
+      expect(await dataFingerprint(client)).toEqual(before.data);
+    });
+  });
+});
+
+/** The applied migrations, oldest first: their creation times and hashes. */
+async function migrationHistory(
+  client: pg.Client,
+): Promise<{ created_at: string; hash: string }[]> {
+  const result = await client.query<{ created_at: string; hash: string }>(
+    'SELECT created_at::text AS created_at, hash FROM drizzle.__drizzle_migrations ORDER BY id',
+  );
+  return result.rows;
+}

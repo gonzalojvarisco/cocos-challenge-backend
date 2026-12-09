@@ -1,12 +1,15 @@
 import type { InstrumentRepository } from './instrument-repository.js';
 import type { MarketDataRepository } from './market-data-repository.js';
 import type { OrderRepository } from './order-repository.js';
+import type { OrderSubmissionRepository } from './order-submission-repository.js';
+import type { OrderWriter } from './order-writer.js';
 
 /** The repositories of a financial operation, all bound to its transaction. */
 export interface TransactionalRepositories {
   readonly instruments: InstrumentRepository;
   readonly marketData: MarketDataRepository;
-  readonly orders: OrderRepository;
+  readonly orders: OrderRepository & OrderWriter;
+  readonly submissions: OrderSubmissionRepository;
 }
 
 /**

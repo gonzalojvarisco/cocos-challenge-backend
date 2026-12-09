@@ -1,0 +1,1 @@
+ALTER TABLE "orders" ADD CONSTRAINT "orders_userid_id_key" UNIQUE("userid","id");

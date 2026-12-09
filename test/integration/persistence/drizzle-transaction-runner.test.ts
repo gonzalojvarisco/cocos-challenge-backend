@@ -817,6 +817,9 @@ describe('the repositories after the transaction', () => {
       await expect(kept.marketData.findLatestCloses([1])).rejects.toThrow(
         'transaction binding is closed',
       );
+      await expect(kept.submissions.find(userId, 'late-key')).rejects.toThrow(
+        'transaction binding is closed',
+      );
     }
     expectPoolSettled();
   });

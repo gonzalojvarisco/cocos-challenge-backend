@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { parseOrderSide, parseOrderStatus } from '../../../../src/domain/order/order-attributes.js';
+import {
+  parseOrderSide,
+  parseOrderStatus,
+  parseOrderType,
+} from '../../../../src/domain/order/order-attributes.js';
 import { DomainError } from '../../../../src/domain/shared/domain-error.js';
 
 describe('parseOrderSide', () => {
@@ -30,5 +34,19 @@ describe('parseOrderStatus', () => {
 
   it('never echoes the rejected value', () => {
     expect(() => parseOrderStatus('EXPIRED')).toThrow(/^unknown order status$/);
+  });
+});
+
+describe('parseOrderType', () => {
+  it.each(['MARKET', 'LIMIT'])('accepts %s', (type) => {
+    expect(parseOrderType(type)).toBe(type);
+  });
+
+  it.each(['market', 'LIMIT ', '', 'STOP', 'BUY', 'NEW'])('rejects %j', (value) => {
+    expect(() => parseOrderType(value)).toThrow(DomainError);
+  });
+
+  it('never echoes the rejected value', () => {
+    expect(() => parseOrderType('STOP_LIMIT')).toThrow(/^unknown order type$/);
   });
 });

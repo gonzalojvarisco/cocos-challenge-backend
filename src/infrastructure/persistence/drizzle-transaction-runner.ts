@@ -11,6 +11,7 @@ import type {
 import { DrizzleInstrumentRepository } from './repositories/drizzle-instrument-repository.js';
 import { DrizzleMarketDataRepository } from './repositories/drizzle-market-data-repository.js';
 import { DrizzleOrderRepository } from './repositories/drizzle-order-repository.js';
+import { DrizzleOrderSubmissionRepository } from './repositories/drizzle-order-submission-repository.js';
 import type { TransactionBinding } from './repositories/transaction-binding.js';
 import { users } from './schema.js';
 import { BEGIN_READ_COMMITTED, type TransactionLifecycle } from './transaction-lifecycle.js';
@@ -59,6 +60,7 @@ export class DrizzleTransactionRunner implements TransactionRunner {
           instruments: new DrizzleInstrumentRepository(binding),
           marketData: new DrizzleMarketDataRepository(binding),
           orders: new DrizzleOrderRepository(binding),
+          submissions: new DrizzleOrderSubmissionRepository(binding),
         });
       } catch (error) {
         throw asLockConflict(error) ?? error;
