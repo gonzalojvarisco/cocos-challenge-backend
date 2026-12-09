@@ -1,8 +1,8 @@
 # ADR 0002 — Money and quantity arithmetic
 
-- **Status:** Accepted (2026-12-07): option A. Implementation note on the JSON number check added (2026-12-08, Q14).
+- **Status:** Accepted (2026-12-07): option A. Implementation note on the JSON number check added (2026-12-08, Q14). Implementation note on HTTP inputs added (2026-12-09, Q3, D42).
 - **Date:** 2026-12-07
-- **Related:** D7, D16, D27, D28, D34, INV-N1–INV-N4, DB8, DB9, Q3, Q14
+- **Related:** D7, D16, D27, D28, D34, D42, INV-N1–INV-N4, DB8, DB9, Q3, Q14
 
 ## Context
 
@@ -47,7 +47,7 @@ Option A, encapsulated in `src/domain/shared/`. No other layer performs monetary
 
 **Boundary conversions:**
 - From the database: `NUMERIC` strings are parsed straight into cents, never through `number`.
-- From HTTP: JSON numbers are converted through their decimal string form (`String(n)`). Inputs with more than 2 decimals or outside the storable range are rejected, following Q3, which bounds them well within 15 significant digits.
+- From HTTP: JSON numbers are converted through their decimal string form (`String(n)`). Inputs with more than 2 decimals or outside the storable range are rejected, following Q3, which bounds them well within 15 significant digits. The check applies to the parsed number (implementation note of 2026-12-09).
 - To HTTP: cents and rounded fractions are formatted as decimal strings and then emitted as JSON numbers (D16).
 - **JSON number precision:**
   - A JSON number is decoded as an IEEE-754 double.
@@ -61,6 +61,11 @@ Option A, encapsulated in `src/domain/shared/`. No other layer performs monetary
   - Neither condition requires an exact binary value: 0.10 passes. Each condition alone accepts a value the other refuses: 1234567890123456.75 passes condition 2 but is serialized as `1234567890123456.8`; 1234567890123456.80 passes condition 1 but not condition 2.
   - **Integers** (quantities and ids): emitted only within ±`Number.MAX_SAFE_INTEGER` (2^53 − 1). Beyond it, neighboring integers decode to the same double.
   - The 15 significant digits remain a conservative guarantee, not a limit: every such value passes both conditions; above it, the check decides each case.
+- **Implementation note (2026-12-09): HTTP inputs (Q3, D42).** It states what the conversion from HTTP can check; the decision is unchanged.
+  - `JSON.parse` turns each JSON number into a double before any validation. The decimal-place and range checks apply to that parsed number, in its shortest decimal form (`String(n)`), not to the text the client wrote.
+  - Within the limits of D42 (at most 10 significant digits), every value with at most 2 decimals is read exactly.
+  - Digits beyond the precision of a double are lost before the check, so a written value with more than 2 decimals can be read as a valid one: `100.0000000000000001` is read as `100`. The API therefore rejects parsed values with more than 2 decimals, not every written form that has them. Accepted (D42): detecting the lost digits would need a custom JSON parser or decimal strings.
+  - Non-finite values (`1e400` is parsed as `Infinity`) are rejected. `-0` is parsed as `0`.
 - **Persistence precision:** values are written to `NUMERIC(10, 2)` already validated to at most 2 decimals and within range (Q3). PostgreSQL silently rounds excess decimals, so validating before persisting is mandatory (ADR 0006).
 
 ## Why option A over B (decimal.js)

@@ -27,7 +27,7 @@ Each invariant is checked at one of these test levels:
 - **Operation:** an order submission or an order cancellation performed by the system.
 - **Scope:** the invariants are guaranteed for operations. Historical data is not assumed to satisfy them (D29). Violations found in existing data are documented as `DB#` entries.
 - **Balances:** CashBalance, ReservedCash, AvailableCash, Holding, ReservedShares and AvailableShares are defined in A6 and D3. See the glossary in [requirements.md](../requirements.md).
-- **Submission identity:** what recognizes a retry of the same submission. It is independent of the order's content (D32). How it is supplied is decided in Q1.
+- **Submission identity:** what recognizes a retry of the same submission. It is independent of the order's content (D32). It is the client-supplied `Idempotency-Key` header, scoped per user (D41).
 - **Reducing an available balance:** defined in D30. A cancellation reduces nothing.
 - **Financial inconsistency:** AvailableCash < 0, or AvailableShares < 0 for any instrument (D31). It can only come from historical data.
 
@@ -83,7 +83,7 @@ Each invariant is checked at one of these test levels:
 | INV-I1 | At most one order exists per submission identity, even when retries arrive concurrently. | Decision | D17, D32 | Concurrency |
 | INV-I2 | Submissions with different identities are processed independently, even when their content is identical. | Decision | D32 | Functional, Concurrency |
 | INV-I3 | A retry never re-evaluates the order and never produces new financial effects, even when the original order was `REJECTED`. | Decision | D17 | Functional, Concurrency |
-| INV-I4 | Reusing a submission identity with different content never creates a second order. The response is defined in Q1. | Decision | D32, Q1 | Functional |
+| INV-I4 | Reusing a submission identity with different content never creates a second order: it is refused with a conflict (D41). | Decision | D32, D41 | Functional, Concurrency |
 | INV-I5 | A reservation is released at most once. Of two concurrent cancellations of the same order, only one takes effect. | Challenge | C, D3 | Concurrency |
 
 ## 7. Precision
@@ -117,6 +117,7 @@ Each scenario is verifiable with test data created by the test itself. Unless st
 | CS-14 | AvailableCash 1000 | 2 BUYs of 2 @ 100 with identical content and different identities | Both accepted; 2 orders persisted; AvailableCash 600 | INV-I2, INV-B1 |
 | CS-15 | A BUY `REJECTED` for insufficient cash, with identity K; available cash later becomes sufficient | N concurrent retries with identity K | Still exactly 1 order (`REJECTED`); no new order or effect | INV-I1, INV-I3 |
 | CS-16 | `NEW` BUY reserving 1000; AvailableCash 0 | Cancellation with a failure injected while it is being recorded | The order stays `NEW`; 1000 stays reserved; AvailableCash 0 | INV-A1, INV-B3 |
+| CS-17 | AvailableCash 1000 | Two submissions with the same identity and different valid contents (BUY 2 @ 100 and BUY 3 @ 100) | Exactly 1 order persisted, from the submission serialized first; the other is refused with a conflict and has no effect | INV-I1, INV-I4 |
 
 ## 9. Out of scope
 

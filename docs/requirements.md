@@ -42,7 +42,7 @@ Pending items are marked as such and must be approved before they are specified.
 | Position | An instrument other than the cash instrument whose holding is > 0 `[D5][D39]`. |
 | Execution price | Latest price for MARKET orders; the limit price for LIMIT orders `[C][D7]`. |
 | Financial inconsistency | Available cash < 0, or available shares < 0 for any instrument. It only arises from historical data `[D31]`. |
-| Submission identity | What recognizes a retry of the same order submission. It is independent of the order's content `[D32]`. How it is supplied is open (Q1). |
+| Submission identity | What recognizes a retry of the same order submission. It is independent of the order's content `[D32]`. It is the client-supplied `Idempotency-Key` header, scoped per user `[D41]`. |
 
 ## 3. Functional requirements
 
@@ -75,14 +75,14 @@ Pending items are marked as such and must be approved before they are specified.
 |---|---|---|
 | FR-3.1 | An order identifies the user, the instrument, the side (`BUY` or `SELL`) and the type (`MARKET` or `LIMIT`). It carries exactly one of: a quantity of shares, or an ARS amount. | `[C][D8][D12]` |
 | FR-3.2 | A LIMIT order requires a price. A MARKET order must not include one. | `[C][D8]` |
-| FR-3.3 | When an amount is given, quantity = floor(amount / execution price). | `[C][D7]` |
+| FR-3.3 | When an amount is given, quantity = floor(amount / execution price), on either side. | `[C][D7][D44]` |
 | FR-3.4 | A BUY whose quantity × execution price exceeds the available cash is `REJECTED`. | `[C][D3]` |
 | FR-3.5 | A SELL whose quantity exceeds the available shares is `REJECTED`. | `[C][D3]` |
 | FR-3.6 | Otherwise, a MARKET order is `FILLED` at the latest price, and a LIMIT order is `NEW` at the limit price. | `[C]` |
 | FR-3.7 | Every order that passes validation is persisted with its status, quantity, price and creation time, including `REJECTED` ones. A `REJECTED` order stores the computed quantity and the execution price it would have used. | `[C][D11][A2]` |
 | FR-3.8 | After a `FILLED` order, the user's cash balance and holdings reflect it. After a `NEW` order, the reservations reflect it. | `[C][D3]` |
 
-**FR-3.9 Invalid requests.** These are refused with a client error, and nothing is persisted `[D8][D9][D10][D12]`:
+**FR-3.9 Invalid requests.** These are refused with a client error, and nothing is persisted `[D8][D9][D10][D12][D41][D42]`:
 - malformed input or wrong types;
 - unknown user or unknown instrument;
 - instrument of type `MONEDA`;
@@ -90,8 +90,12 @@ Pending items are marked as such and must be approved before they are specified.
 - LIMIT without a price, or MARKET with a price;
 - both or neither of quantity and amount;
 - a quantity that is not a positive integer, or an amount or price that is not positive;
-- an amount that yields 0 shares;
-- a MARKET order on an instrument without a latest price.
+- an amount that yields 0 shares, or more shares than can be stored;
+- a quantity, price or amount outside the limits of D42;
+- a MARKET order on an instrument without a latest price;
+- a missing or invalid submission identity, or a used one with different content `[D41]`.
+
+The contract of each case is in the [submit-order spec](specs/submit-order/spec.md), section 4.
 
 ### FR-4 Order cancellation `[D12]`
 
@@ -110,14 +114,14 @@ Whether cancellation must check the order's owner is open (Q2).
 |---|---|---|
 | NFR-1 | **Atomicity.** An operation (order submission or cancellation) and all of its financial effects are recorded completely or not at all. On failure, the previous state is kept. | `[D18]` |
 | NFR-2 | **Financial consistency.** No new operation may leave below zero an available cash or available shares balance that it reduces, including under concurrent requests. | `[D13][D19][D30]` |
-| NFR-3 | **Idempotency.** Retries with the same submission identity produce at most one order. Submissions with different identities are independent, even with identical content. How the identity is supplied is open (Q1). | `[D17][D32]` |
+| NFR-3 | **Idempotency.** Retries with the same submission identity and the same content produce at most one order and receive the original response. A used identity with different content is refused. Submissions with different identities are independent, even with identical content. | `[D17][D32][D41]` |
 | NFR-4 | **Exact arithmetic.** Monetary and percentage calculations are exact. Every value is rounded once, HALF_UP, to 2 decimals, only in responses, as a JSON number. | `[D16][D27][D28]` |
 | NFR-5 | **Prices in ARS.** All prices and amounts are expressed in ARS. | `[C]` |
 | NFR-6 | **Tests.** At least one functional test covers order submission against a real PostgreSQL database. Every implemented feature includes its tests. | `[C]` + project rule |
 | NFR-7 | **Documentation.** Assumptions and design decisions are documented. Every database change is justified in the documentation; relevant architectural decisions and significant schema changes are recorded in an ADR. | `[C]` |
 | NFR-8 | **Baseline preserved.** `database/database.sql` is not modified. Schema changes are made through migrations. | Project rule |
 | NFR-9 | **Financial invariants.** The system upholds the invariants and passes the scenarios defined in [domain/invariants.md](domain/invariants.md). | `[D20]`–`[D32]` |
-| NFR-10 | **Technical failures.** A technical failure (for example a lock timeout or a deadlock) persists nothing and is reported as a retryable error, never as a `REJECTED` order. | `[D36]` |
+| NFR-10 | **Technical failures.** A technical failure with a confirmed rollback (for example a lock timeout or a deadlock) persists nothing new and is reported as a retryable error, never as a `REJECTED` order. Any other failure makes no claim about persistence; a retry with the same submission identity resolves it without duplicating the order. | `[D36][D45]` |
 
 ## 5. Technical constraints
 
@@ -149,6 +153,8 @@ Whether cancellation must check the order's owner is open (Q2).
 | Cancelling an already cancelled, filled or rejected order | Refused; unchanged | FR-4.2 |
 | Concurrent orders that fit individually but not together | The combined result never makes available cash or shares negative | NFR-2 |
 | The same submission retried | At most one order exists | NFR-3 |
+| A used submission identity with different content | Refused; nothing persisted | NFR-3, D41 |
+| Amount yielding more shares than can be stored | Invalid request | FR-3.9, D42 |
 | Search matching only the cash instrument | Empty list | FR-2.2 |
 
 ## 7. Risks
@@ -156,13 +162,13 @@ Whether cancellation must check the order's owner is open (Q2).
 | Risk | Mitigation (requirement level) |
 |---|---|
 | Race conditions between concurrent orders overspend cash or shares | NFR-2; the mechanism is defined in the plan |
-| Network retries create duplicate orders | NFR-3; open question Q1 |
+| Network retries create duplicate orders | NFR-3; D41 |
 | Binary floating point corrupts monetary values | NFR-4 |
 | Derived balances become slow as the order history grows | Considered in the architecture and database design (step 1.3) |
 | Inconsistent base data (DB1–DB9) distorts results | Documented in assumptions; handled by D5 and D6; each inconsistency evaluated individually in step 1.3 |
 | Without authentication, any client can read or act on any user | Accepted by the challenge `[C]`; documented as a limitation |
 | Market data is static and dated, so valuations do not reflect the current market | Accepted: no market simulation `[C]` |
-| Inputs outside the storable numeric ranges fail at persistence | Open question Q3 |
+| Inputs outside the storable numeric ranges fail at persistence | D42: validated before persistence |
 
 ## 8. Acceptance criteria
 
@@ -206,7 +212,9 @@ AC-SR-06 to AC-SR-20, from the Clarify step, are in the [search spec](specs/sear
 - **AC-OR-09** — A BUY whose cost equals the available cash exactly is accepted.
 - **AC-OR-10** — A valid MARKET SELL within the available shares is persisted as `FILLED`, and the holding and cash reflect it.
 - **AC-OR-11** — Each invalid request listed in FR-3.9 is refused, and no order is persisted.
-- **AC-OR-12** — A persisted order's datetime is its creation time.
+- **AC-OR-12** — A persisted order's datetime is the server time at its creation, in UTC (A2). It is not guaranteed to be monotonic (D35).
+
+AC-OR-13 to AC-OR-39, from the Clarify step, are in the [submit-order spec](specs/submit-order/spec.md), section 14.
 
 ### Order cancellation
 
@@ -219,7 +227,7 @@ AC-SR-06 to AC-SR-20, from the Clarify step, are in the [search spec](specs/sear
 
 - **AC-NF-01** — Given available cash for exactly one of several identical BUYs submitted concurrently, exactly one is accepted and the others are `REJECTED`. Available cash never goes below zero.
 - **AC-NF-02** — The same scenario with concurrent SELLs never makes available shares negative.
-- **AC-NF-03** — Retrying a submission with the same submission identity results in exactly one persisted order.
+- **AC-NF-03** — Retrying a submission with the same submission identity and the same content results in exactly one persisted order, and the retry receives the original response (D41).
 - **AC-NF-04** — If a failure occurs while an order is being recorded, neither the order nor any of its effects is persisted.
 - **AC-NF-05** — Given historical data with a negative holding and enough available cash, a BUY of that instrument is accepted, while a SELL of it is `REJECTED`.
 - **AC-NF-06** — Every concurrency and failure scenario (`CS-*`) in [domain/invariants.md](domain/invariants.md) passes.

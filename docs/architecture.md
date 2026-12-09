@@ -1,6 +1,6 @@
 # Architecture
 
-- **Status:** Approved (step 1.3, 2026-12-07). ADR 0003 was verified in practice in step 1.4. ADR 0007 is final only after Q1.
+- **Status:** Approved (step 1.3, 2026-12-07). ADR 0003 was verified in practice in step 1.4. ADR 0007 is finalized in the order-submission plan (Q1 resolved: D41).
 - **Date:** 2026-12-07
 
 This document describes how the system is built to meet [requirements.md](requirements.md) and [domain/invariants.md](domain/invariants.md). Business rules are referenced by id (`D#`, `A#`, `INV-*`) and not restated. Significant decisions have their own ADR in [adr/](adr/), with alternatives and trade-offs. This document summarizes them.
@@ -13,7 +13,7 @@ This document describes how the system is built to meet [requirements.md](requir
 | [0004](adr/0004-derived-account-state.md) | Account state derived on demand; no materialized tables | Accepted |
 | [0005](adr/0005-concurrency-control-and-transactions.md) | Per-user row lock in `READ COMMITTED` transactions; `REPEATABLE READ READ ONLY` portfolio reads; transaction-local lock timeout | Accepted |
 | [0006](adr/0006-baseline-schema-changes.md) | Integrity constraints, composite index, deterministic order; seed data untouched | Accepted |
-| [0007](adr/0007-idempotency-storage.md) | Separate `order_submissions` table | Accepted conceptually; final design after Q1 |
+| [0007](adr/0007-idempotency-storage.md) | Separate `order_submissions` table | Accepted conceptually; final design in the order-submission plan (Q1 resolved: D41) |
 | [0008](adr/0008-logging.md) | `pino` for structured logging | Accepted |
 
 ## 1. Layers
@@ -105,7 +105,7 @@ A `REJECTED` decision is an outcome, not an error: it is returned as a value and
 1. `http`: validate the body with zod (shape, types, the combination of quantity and amount, the LIMIT price rule) and build the command. Monetary inputs become `Money`.
 2. `SubmitOrder` → `runForUser(userId)`. Inside the transaction:
    1. Lock the user. If the user does not exist, the result is not found.
-   2. Look up the submission identity (Q1).
+   2. Look up the submission identity (D41).
    3. Load the instrument: if it does not exist, not found; if it is `MONEDA`, an invalid request.
    4. Determine the execution price: for MARKET, the latest price, and an invalid request if there is none (D10); for LIMIT, the limit price.
    5. Compute the quantity from the amount if needed. Zero shares is an invalid request (D9).
@@ -132,9 +132,9 @@ A `REJECTED` decision is an outcome, not an error: it is returned as a value and
   - `CHECK` and `NOT NULL` constraints on `orders`.
   - A composite index `orders (userid, datetime, id)`.
   - `NOT NULL` and `UNIQUE (instrumentid, date)` on `marketdata`.
-  - The idempotency table depends on Q1 (ADR 0007).
+  - The idempotency table is designed in the order-submission plan (ADR 0007, D41).
 - **Chronological order of orders:** `datetime ASC, id ASC` (D35). It is deterministic even when timestamps are equal. The limitation if the clock goes backwards is documented in D35.
-- **No silent rounding:** values are validated (at most 2 decimals, within range) before they reach `NUMERIC(10, 2)`, which would otherwise round them silently (ADR 0006, Q3).
+- **No silent rounding:** values are validated (at most 2 decimals, within range) before they reach `NUMERIC(10, 2)`, which would otherwise round them silently (ADR 0006, D42).
 - **Sequences:** test fixtures never insert explicit ids. Truncation uses `RESTART IDENTITY` (ADR 0006).
 - **Pool:** its size comes from configuration. Graceful shutdown closes the HTTP server first, then the pool.
 
@@ -144,13 +144,13 @@ ADR 0002 (Accepted). In short:
 - **Representation:** money as `bigint` cents, quantities as integers, and the average cost and the return as canonical exact fractions (reduced by gcd, positive denominator). Everything lives in `domain/shared`.
 - **No floating point** in any calculation path.
 - **Rounding:** once, HALF_UP with ties away from zero (D27, D34), in the presenters.
-- **Inputs:** JSON numbers are converted through their decimal string form, within the limits set by Q3. `NUMERIC` values are read from PostgreSQL as strings.
+- **Inputs:** JSON numbers are converted through their decimal string form, within the limits of D42. Validation applies to the parsed number: digits beyond the precision of a double are lost before it (D42, ADR 0002). `NUMERIC` values are read from PostgreSQL as strings.
 - **Outputs:** each value is emitted only if its conversion to a JSON number is verified to be exact. Otherwise the response fails explicitly; values are never silently imprecise. 15 significant digits (below 10^13 with 2 decimals) is the conservative reference limit, not an exact JavaScript limit (ADR 0002).
 
 ## 8. Validation and errors
 
 **Validation layers:**
-1. **HTTP (zod):** shape, types, required and exclusive fields, positivity, decimal places and ranges (Q3).
+1. **HTTP (zod):** shape, types, required and exclusive fields, positivity, decimal places and ranges (D42).
 2. **Application:** existence (user, instrument, order) and rules that depend on data (`MONEDA` instrument, no price, zero shares).
 3. **Domain:** entity invariants, as defense in depth (INV-O*).
 4. **Database:** constraints (ADR 0006).
@@ -160,11 +160,11 @@ ADR 0002 (Accepted). In short:
 | Error type | Examples | HTTP (proposed convention) |
 |---|---|---|
 | Validation | zod failure | 400 |
-| Malformed request | Malformed JSON, oversized body, unsupported charset, malformed URL (only the recognized parser and router errors) | 400, 413 or 415, without `detail` |
-| Invalid request (business) | `MONEDA` instrument, zero shares, MARKET without price | 422 |
+| Malformed request | Malformed JSON, oversized body, unsupported charset, malformed URL (only the recognized parser and router errors); a media type other than JSON on a JSON endpoint | 400, 413 or 415, without `detail` |
+| Invalid request (business) | `MONEDA` instrument, zero shares or more than can be stored, MARKET without price | 422 |
 | Not found | Unknown user, instrument or order | 404 |
-| Conflict | Cancelling a non-`NEW` order; identity reuse with different content (Q1) | 409 |
-| Temporarily unavailable | Lock timeout or deadlock: technical, never a `REJECTED` order (D36, ADR 0005 §5) | 503, retryable; logged without exposing internals |
+| Conflict | Cancelling a non-`NEW` order; identity reuse with different content (D41) | 409 |
+| Temporarily unavailable | Lock timeout or deadlock: technical, never a `REJECTED` order (D36, D45, ADR 0005 §5) | 503, retryable; logged without exposing internals |
 | Unexpected | Anything else | 500, generic body, logged with its stack |
 
 **Error response format: RFC 9457 Problem Details** (`application/problem+json`). Approved. It carries `type`, `title`, `status` and `detail`, plus extensions such as `code` and `errors`. The final status codes and bodies are fixed in each feature spec.
@@ -285,19 +285,19 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 | INV-P2 | Not applicable: no precomputed state (ADR 0004) |
 | INV-P3, INV-P4 | Responses sent after commit; portfolio reads from one read-only snapshot through `ReadTransactionRunner` (ADR 0005 §4) |
 | INV-A1–INV-A3, INV-I5 | `TransactionRunner` with the per-user lock (ADR 0005) |
-| INV-I1–INV-I4 | `order_submissions` inside the same transaction (ADR 0007, pending Q1) |
+| INV-I1–INV-I4 | `order_submissions` inside the same transaction (ADR 0007; contract D41, design in the order-submission plan) |
 | INV-N1–INV-N4 | The exact-arithmetic module and the rounding function (ADR 0002) |
 
 ## 16. Open items
 
 | Id | Item | Where it is resolved |
 |---|---|---|
-| Q1–Q3 | Idempotency contract, cancellation ownership, input limits (Q3 includes the precision constraints of ADR 0002 and ADR 0006) | Clarify of each feature |
+| Q2 | Cancellation ownership | Clarify of Cancel Order |
 | Phase 3 hardening tasks | Development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use (section 14) | Phase 3 |
 | Neon migration | Q6 (console access), inspection immediately before migrating, backup and recovery including the migration history, pending migrations, then verifying the API against Neon (ADR 0003). Inspection of 2026-12-08: [docs/audits/neon-inspection.md](audits/neon-inspection.md) | Phase 3 |
-| ADR 0007 | Final idempotency table design | Order-submission plan, after Q1 |
+| ADR 0007 | Final idempotency table design | Order-submission plan (Q1 resolved: D41) |
 | Foundation review | Deferred findings, each with the step that resolves it | [docs/audits/foundation-review.md](audits/foundation-review.md) |
 | Portfolio review | Deferred findings: PF-01 (order submission; `marketdata.close` in Phase 3) and PF-02 (Phase 3) | [docs/audits/portfolio-review.md](audits/portfolio-review.md) |
 | Search Instruments review | SR-01 and SR-02 resolved; no deferred findings | [docs/audits/search-instruments-review.md](audits/search-instruments-review.md) |
 
-Q4 and Q5 were resolved as D33 and D34.
+Q4 and Q5 were resolved as D33 and D34; Q1 and Q3 as D41 and D42.

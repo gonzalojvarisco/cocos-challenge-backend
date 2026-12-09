@@ -54,7 +54,7 @@ This document records every interpretation of the challenge statement ([challeng
 ### D7 — Quantity from an ARS amount
 - **Decision:** quantity = floor(amount / execution price), where the execution price is the latest `close` for MARKET and the limit price for LIMIT.
 - **Rationale:** The statement requires the maximum whole number of shares. The execution price is the only price known for each order type.
-- **Status:** Approved (2026-12-06).
+- **Status:** Approved (2026-12-06). Refined by D44.
 
 ### D8 — Invalid request vs. `REJECTED` order
 - **Decision:**
@@ -77,7 +77,7 @@ This document records every interpretation of the challenge statement ([challeng
 ### D10 — MARKET order on an instrument without a price
 - **Decision:** It is an invalid request (D8). It is not persisted.
 - **Rationale:** The order cannot be executed. This is not a market condition.
-- **Status:** Approved (2026-12-06).
+- **Status:** Approved (2026-12-06). Refined by D43.
 
 ### D11 — Values stored on a `REJECTED` order
 - **Decision:** A `REJECTED` order stores the computed quantity and the price that would have been used (latest `close` for MARKET, limit price for LIMIT).
@@ -116,7 +116,7 @@ This document records every interpretation of the challenge statement ([challeng
 
 ### D17 — Idempotency
 - **Decision:** Retries of the same order submission must not create duplicate orders.
-- **Status:** Approved (2026-12-06). Refined by D32. How a retry is identified is an open question (Q1).
+- **Status:** Approved (2026-12-06). Refined by D32 and D41.
 
 ### D18 — Atomicity
 - **Decision:** An order and all of its financial effects are recorded completely or not at all. No partial state is persisted or observable after a failure.
@@ -204,7 +204,7 @@ The decisions below were approved in step 1.2, Financial invariants. D20–D26 a
   - Retries are recognized by a submission identity, not by the order's content.
   - Two orders with identical content and different identities are processed independently.
   - Reusing an identity with different content never creates a second order. The response in that case is decided in Q1.
-- **Status:** Approved (2026-12-07). Refines D17 and narrows Q1.
+- **Status:** Approved (2026-12-07). Refines D17 and narrows Q1. Refined by D41.
 
 ### Step 1.3 decisions
 
@@ -231,7 +231,7 @@ These are domain-level decisions taken in step 1.3. Technical decisions are reco
   - It is reported as a retryable error (HTTP 503), never as a `REJECTED` order.
   - `REJECTED` is reserved for insufficient available cash or shares (D8).
   - Clients retry with the same submission identity (D32), so a retry cannot duplicate an order.
-- **Status:** Approved (2026-12-07). See ADR 0005.
+- **Status:** Approved (2026-12-07). See ADR 0005. Refined by D45.
 
 ### Portfolio decisions
 
@@ -272,6 +272,49 @@ These decisions come from the Clarify step of the search feature ([specs/search-
   - **Limitations:** simple case mapping is one character to one character, so multi-character equivalences (`ß` and `SS`) do not match; and there is no Unicode normalization, so a precomposed character and its decomposed form (NFC and NFD) do not match.
 - **Rationale:** Instrument names are Spanish, and D14 would be incomplete if `Ñ` and `ñ` differed. Under a database's default collation, case-insensitive matching depends on the platform's locale: on PostgreSQL 18.7 it covered non-ASCII letters with a default of `en_US.utf8` but not with `C`. The predefined collation `pg_c_utf8` applies Unicode simple case mapping on every platform, with no extension, migration or dependency. Evidence: search spec, section 7.
 - **Status:** Approved (2026-12-08). Refines D14 and D15.
+
+### Submit order decisions
+
+These decisions come from the Clarify step of the order-submission feature ([specs/submit-order/spec.md](specs/submit-order/spec.md)). The contract decisions of that feature (Q20 to Q23) are recorded in the spec itself.
+
+#### D41 — Submission identity contract
+- **Decision:**
+  - The submission identity is the `Idempotency-Key` request header. It is required, and scoped per user: the same key under two users is two identities.
+  - A key is 1 to 255 characters from `A`–`Z`, `a`–`z`, `0`–`9`, `-`, `.`, `_` and `~`, compared exactly, letter case included. It is sent bare or as a quoted string; both forms are the same identity. A UUID is recommended, not required. A missing, empty, repeated or otherwise invalid key is an invalid request.
+  - The content compared is the validated command, by value: instrument, side, type, price or its absence, and the mode with its value (quantity or amount). The order of the JSON properties does not matter; `1000` and `1000.00` are the same value; a quantity and an amount that yield the same quantity are different content.
+  - **Same identity, same content:** the original status and body are returned, without evaluating the order again, whatever has changed since: prices, balances, holdings or the order's status.
+  - **Same identity, different content:** refused with a conflict (HTTP 409); nothing is persisted.
+  - Only a persisted order consumes an identity. The order and its identity are persisted atomically. Outcomes that persist nothing leave the identity free.
+  - The contract follows the IETF Internet-Draft on the `Idempotency-Key` header (revision 09) without claiming conformance; the deliberate differences are listed in the spec.
+- **Rationale:** Clients retry after a `503`, a `500` or a lost response (D36, D45). Without a required identity, each such retry could duplicate an order. The per-user lock serializes concurrent retries (ADR 0005), so a request still in progress is never observed.
+- **Status:** Approved (2026-12-09). Resolves Q1. Refines D17 and D32.
+
+#### D42 — Numeric inputs
+- **Decision:**
+  - Prices and amounts: from 0.01 to 99999999.99, with at most 2 decimals (at most 10 significant digits). Quantities: integers from 1 to 2147483647.
+  - A quantity computed from an amount must be from 1 to 2147483647. A computed quantity of 0 is an invalid request (D9); one above the maximum is an invalid request as well, because it cannot be stored, not even on a `REJECTED` order (D11).
+  - Inputs are JSON numbers, converted with `String(n)` after `JSON.parse` (ADR 0002). Validation applies to the parsed number. Every value inside the accepted range with at most 2 decimals is read exactly.
+  - **Accepted limitations:** digits beyond the precision of a double are lost before validation, so a written value with more than 2 decimals can be read as a valid one (`100.0000000000000001` as `100`); exponent notation is read by value; `-0` is read as `0`; with duplicate properties, the last one wins. Non-finite values are invalid.
+  - No silent rounding after parsing: money is exact integer cents, the floor of D7 is the only truncation, and values reach the database already within the column ranges.
+- **Rationale:** The limits match the storage (DB8, DB9) and stay within 15 significant digits, so the conversion is exact. Detecting the lost digits would need a custom JSON parser or decimal strings, both more complex, and decimal strings would contradict ADR 0002.
+- **Status:** Approved (2026-12-09). Resolves Q3.
+
+#### D43 — LIMIT orders do not need a market price
+- **Decision:** D10 applies to `MARKET` orders only. A `LIMIT` order on an instrument without a latest price is evaluated normally, with its limit price, under every other rule.
+- **Rationale:** A `LIMIT` order's execution price is its limit price (D7), so the missing market price does not prevent evaluating it.
+- **Status:** Approved (2026-12-09). Refines D10.
+
+#### D44 — Amount on SELL orders
+- **Decision:** An order may carry an amount on either side (FR-3.1). For a `SELL`, the quantity to sell is floor(amount / execution price), as in D7.
+- **Status:** Approved (2026-12-09). Refines D7.
+
+#### D45 — Outcome of a failed submission
+- **Decision:**
+  - A `503` is answered only for a recoverable failure before the transaction starts, or with a confirmed rollback. It guarantees that the current attempt persisted nothing new. It does not guarantee that no order exists for the identity: an earlier attempt may have created it.
+  - A `500` makes no claim about persistence: the transaction may have been rolled back, committed with the response failing afterwards, or ended with an uncertain commit.
+  - A client resolves any of these cases, and a lost response, by retrying with the same identity and the same content (D41): it gets the original response if the order was committed, or a normal evaluation if it was not. Never two orders.
+- **Rationale:** D36 states that a technical failure persists nothing. That holds only when the rollback is confirmed; a failure during or after the commit cannot know the outcome.
+- **Status:** Approved (2026-12-09). Refines D36.
 
 ## 2. Assumptions
 
@@ -330,9 +373,9 @@ These do not block the requirements. Each is decided in the Clarify step of the 
 
 | Id | Question | Recommendation |
 |---|---|---|
-| Q1 | Idempotency (D17, D32): how is the submission identity supplied? What is the response when an identity is reused with different content? What does a retry return? | The client supplies the identity. Reuse with different content is refused. A retry returns the original result. |
+| Q1 | Idempotency (D17, D32): how is the submission identity supplied? What is the response when an identity is reused with different content? What does a retry return? | **Resolved (2026-12-09): D41.** |
 | Q2 | Cancellation (D12): there is no authentication. Must a cancel request identify the user, and be refused when the order belongs to someone else? | Yes. |
-| Q3 | Input limits: limit prices or amounts with more than 2 decimals, and quantities, prices or amounts outside the storable ranges (DB8, DB9). Constraints from step 1.3: PostgreSQL silently rounds excess decimals in `NUMERIC(10, 2)`, so values must never reach persistence unvalidated (ADR 0006). Conversion to JSON numbers is verified value by value. 15 significant digits is the conservative reference limit (ADR 0002). | Treat them as invalid requests (D8), with no silent rounding. The exact limits are fixed in the plan. |
+| Q3 | Input limits: limit prices or amounts with more than 2 decimals, and quantities, prices or amounts outside the storable ranges (DB8, DB9). Constraints from step 1.3: PostgreSQL silently rounds excess decimals in `NUMERIC(10, 2)`, so values must never reach persistence unvalidated (ADR 0006). Conversion to JSON numbers is verified value by value. 15 significant digits is the conservative reference limit (ADR 0002). | **Resolved (2026-12-09): D42.** |
 | Q4 | Latest `marketdata` row with a NULL `close`: is there no price, or is the latest non-null `close` used? | **Resolved (2026-12-07): D33.** |
 | Q5 | HALF_UP for negative values: are ties rounded away from zero? | **Resolved (2026-12-07): D34.** |
 | Q6 | Neon console access for the provided instance (A7): is it available, and does it allow creating branches or restore points? Pending confirmation. | Resolve before migrating Neon in Phase 3. It decides the backup and recovery strategy (ADR 0003). |
@@ -349,3 +392,7 @@ These do not block the requirements. Each is decided in the Clarify step of the 
 | Q17 | Search: order of the results. | **Resolved (2026-12-08):** `id` ascending (search spec). |
 | Q18 | Search: normalization and limits of the query. | **Resolved (2026-12-08):** a single string; no `Cc` character, checked before trimming; `String.prototype.trim()`; not empty; at most 255 code points (search spec). |
 | Q19 | Search: letter case of non-ASCII letters. | **Resolved (2026-12-08): D40.** |
+| Q20 | Order submission: endpoint path and location of the user id. | **Resolved (2026-12-09):** `POST /users/{userId}/orders` (submit-order spec). |
+| Q21 | Order submission: status and body of a persisted order, `REJECTED` included. | **Resolved (2026-12-09):** `201 Created` for every persisted order, with the order in the body (submit-order spec). |
+| Q22 | Order submission: unknown fields and explicit `null` values. | **Resolved (2026-12-09):** both refused, with static errors that never echo the request (submit-order spec). |
+| Q23 | Order submission: a request whose media type is not JSON. | **Resolved (2026-12-09):** `415 unsupported-media-type`, including an absent `Content-Type` (submit-order spec). |
