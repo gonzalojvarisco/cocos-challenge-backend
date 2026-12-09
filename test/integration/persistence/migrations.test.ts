@@ -1,14 +1,10 @@
 import { readFile } from 'node:fs/promises';
-import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
+import { is } from 'drizzle-orm';
+import { getTableConfig, PgTable } from 'drizzle-orm/pg-core';
 import type pg from 'pg';
 import { beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
 import { MIGRATIONS_FOLDER } from '../../../src/infrastructure/persistence/migrator.js';
-import {
-  instruments,
-  marketData,
-  orders,
-  users,
-} from '../../../src/infrastructure/persistence/schema.js';
+import * as schema from '../../../src/infrastructure/persistence/schema.js';
 import {
   applyBaseline,
   applyMigrations,
@@ -123,6 +119,107 @@ describe('baseline and migrations (ADR 0003)', () => {
   });
 });
 
+/**
+ * Every table declared in schema.ts. Derived from the module, so a new table
+ * is covered by the checks below without being listed here.
+ */
+const SCHEMA_EXPORTS: readonly unknown[] = Object.values(schema);
+const DECLARED_TABLES: readonly PgTable[] = SCHEMA_EXPORTS.filter((value): value is PgTable =>
+  is(value, PgTable),
+);
+const TABLE_CASES = DECLARED_TABLES.map((table) => [getTableConfig(table).name, table] as const);
+
+/** A constraint or index, with its `pg_constraint.contype` (`''` for an index). */
+interface SchemaObject {
+  readonly name: string;
+  readonly kind: string;
+}
+
+/** Code-point order, the same on both sides (never a database collation). */
+function byNameAndKind(a: SchemaObject, b: SchemaObject): number {
+  if (a.name !== b.name) return a.name < b.name ? -1 : 1;
+  if (a.kind !== b.kind) return a.kind < b.kind ? -1 : 1;
+  return 0;
+}
+
+/** Explicit names are a schema convention (ADR 0006): an unnamed object fails the check. */
+function named(name: string | undefined, what: string): string {
+  if (name === undefined) {
+    throw new Error(`Unnamed ${what} in schema.ts: declare an explicit name (ADR 0006)`);
+  }
+  return name;
+}
+
+/**
+ * The constraints schema.ts declares for a table, with the `contype` PostgreSQL
+ * gives them (TEST-02, V3 of the order-submission plan):
+ * - a column-level primary key has no name in Drizzle; PostgreSQL names it `<table>_pkey`;
+ * - Drizzle sets `uniqueName` on every column, so only columns marked unique count.
+ */
+function declaredConstraints(table: PgTable): SchemaObject[] {
+  const config = getTableConfig(table);
+  return [
+    ...config.columns
+      .filter((column) => column.primary)
+      .map(() => ({ name: `${config.name}_pkey`, kind: 'p' })),
+    ...config.primaryKeys.map((key) => ({ name: key.getName(), kind: 'p' })),
+    ...config.columns
+      .filter((column) => column.isUnique)
+      .map((column) => ({ name: named(column.uniqueName, 'unique column'), kind: 'u' })),
+    ...config.uniqueConstraints.map((constraint) => ({
+      name: named(constraint.getName(), 'unique constraint'),
+      kind: 'u',
+    })),
+    ...config.foreignKeys.map((key) => ({ name: key.getName(), kind: 'f' })),
+    ...config.checks.map((check) => ({ name: check.name, kind: 'c' })),
+  ].sort(byNameAndKind);
+}
+
+/** The indexes schema.ts declares outside constraints (`index`, `uniqueIndex`). */
+function declaredIndexes(table: PgTable): SchemaObject[] {
+  return getTableConfig(table)
+    .indexes.map((index) => ({ name: named(index.config.name, 'index'), kind: '' }))
+    .sort(byNameAndKind);
+}
+
+/**
+ * The table's constraints in the database. NOT NULL constraints (`contype = 'n'`,
+ * cataloged since PostgreSQL 18) are excluded: nullability is compared per column.
+ */
+async function databaseConstraints(client: pg.Client, table: string): Promise<SchemaObject[]> {
+  const result = await client.query<SchemaObject>(
+    `SELECT con.conname AS name, con.contype AS kind
+     FROM pg_constraint con
+     JOIN pg_class rel ON rel.oid = con.conrelid
+     JOIN pg_namespace ns ON ns.oid = rel.relnamespace
+     WHERE ns.nspname = 'public' AND rel.relname = $1 AND con.contype <> 'n'`,
+    [table],
+  );
+  return result.rows.sort(byNameAndKind);
+}
+
+/**
+ * The table's indexes that back no constraint of that table. Indexes behind a
+ * primary key, unique or exclusion constraint are covered by the constraint check.
+ */
+async function databaseIndexes(client: pg.Client, table: string): Promise<SchemaObject[]> {
+  const result = await client.query<{ name: string }>(
+    `SELECT idx.relname AS name
+     FROM pg_index ix
+     JOIN pg_class idx ON idx.oid = ix.indexrelid
+     JOIN pg_class rel ON rel.oid = ix.indrelid
+     JOIN pg_namespace ns ON ns.oid = rel.relnamespace
+     WHERE ns.nspname = 'public' AND rel.relname = $1
+       AND NOT EXISTS (
+         SELECT 1 FROM pg_constraint con
+         WHERE con.conindid = ix.indexrelid
+           AND con.conrelid = ix.indrelid
+           AND con.contype IN ('p', 'u', 'x'))`,
+    [table],
+  );
+  return result.rows.map((row) => ({ name: row.name, kind: '' })).sort(byNameAndKind);
+}
+
 describe('Drizzle schema matches the database', () => {
   const NORMALIZED_TYPES: [RegExp, (match: RegExpMatchArray) => string][] = [
     [/^serial$/, () => 'integer'],
@@ -141,9 +238,21 @@ describe('Drizzle schema matches the database', () => {
     throw new Error(`Unmapped Drizzle type: ${sqlType}`);
   }
 
-  it.each([users, instruments, orders, marketData].map((table) => [table]))(
-    'has the declared columns, types and nullability',
-    async (table: PgTable) => {
+  it('declares every table of the public schema, and no other', async () => {
+    const declared = TABLE_CASES.map(([name]) => name).sort();
+    const actual = await withClient(databaseUrl, async (client) => {
+      const result = await client.query<{ table_name: string }>(
+        `SELECT table_name FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_type = 'BASE TABLE'`,
+      );
+      return result.rows.map((row) => row.table_name).sort();
+    });
+    expect(actual).toEqual(declared);
+  });
+
+  it.each(TABLE_CASES)(
+    'has the declared columns, types and nullability (%s)',
+    async (_name, table) => {
       const config = getTableConfig(table);
       const expected = config.columns
         .map((column) => ({
@@ -183,6 +292,26 @@ describe('Drizzle schema matches the database', () => {
       });
 
       expect(actual).toEqual(expected);
+    },
+  );
+
+  // TEST-02: a constraint or index changed in schema.ts without its migration,
+  // or in a migration without schema.ts, is detected by name and kind. The
+  // definitions are verified by behavior (the integrity tests below).
+  it.each(TABLE_CASES)(
+    'has the declared constraints, by name and kind (%s)',
+    async (name, table) => {
+      const actual = await withClient(databaseUrl, (client) => databaseConstraints(client, name));
+      expect(actual.length, 'every table has at least its primary key').toBeGreaterThan(0);
+      expect(actual).toEqual(declaredConstraints(table));
+    },
+  );
+
+  it.each(TABLE_CASES)(
+    'has the declared indexes that back no constraint, by name (%s)',
+    async (name, table) => {
+      const actual = await withClient(databaseUrl, (client) => databaseIndexes(client, name));
+      expect(actual).toEqual(declaredIndexes(table));
     },
   );
 });
