@@ -12,7 +12,7 @@ This file evolves with the project. Update it as each step is approved.
 
 **Current status:**
 - Phase 1: completed (steps 1.1 to 1.4).
-- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Current feature: Search Instruments. Specification approved (`docs/specs/search-instruments/spec.md`), Specify and Clarify completed. Next step: Plan, which needs approval to start.
+- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Current feature: Search Instruments. Specification and plan approved (`docs/specs/search-instruments/spec.md`, `docs/specs/search-instruments/plan.md`). Next step: Implement, which needs approval to start.
 
 Pending:
 - ADR 0007 final design, after Q1.
