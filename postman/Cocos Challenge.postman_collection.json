@@ -1,0 +1,246 @@
+{
+  "info": {
+    "_postman_id": "d0ded267-02d1-411a-92ee-7044c0b79bd8",
+    "name": "Cocos Challenge",
+    "description": "Manual checks for the Cocos Challenge API. One folder per implemented feature; add a folder when a feature is completed. Use it with the `Local` environment (postman/Local.postman_environment.json).\n\nThe tests check status codes, response structure and Problem Details (RFC 9457). They never assert financial values, which depend on the data in the database. The automated tests are in `test/`.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Portfolio",
+      "description": "`GET /users/{userId}/portfolio`. Contract and rules: docs/specs/portfolio/spec.md, section 4.",
+      "item": [
+        {
+          "name": "Get the portfolio of an existing user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/json');",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "",
+                  "pm.test('body has the portfolio fields', () => {",
+                  "  pm.expect(body).to.have.all.keys(",
+                  "    'userId',",
+                  "    'totalValue',",
+                  "    'cashBalance',",
+                  "    'reservedCash',",
+                  "    'availableCash',",
+                  "    'positions',",
+                  "    'partialValuation',",
+                  "    'financialInconsistency',",
+                  "  );",
+                  "  pm.expect(body.userId).to.eql(Number(pm.variables.get('existingUserId')));",
+                  "  for (const field of ['totalValue', 'cashBalance', 'reservedCash', 'availableCash']) {",
+                  "    pm.expect(body[field], field).to.be.a('number');",
+                  "  }",
+                  "  pm.expect(body.positions).to.be.an('array');",
+                  "  pm.expect(body.partialValuation).to.be.a('boolean');",
+                  "  pm.expect(body.financialInconsistency).to.be.a('boolean');",
+                  "});",
+                  "",
+                  "pm.test('positions follow the contract', () => {",
+                  "  body.positions.forEach((position, index) => {",
+                  "    pm.expect(position).to.have.all.keys(",
+                  "      'instrumentId',",
+                  "      'ticker',",
+                  "      'name',",
+                  "      'quantity',",
+                  "      'marketValue',",
+                  "      'totalReturnPercent',",
+                  "    );",
+                  "    pm.expect(Number.isInteger(position.instrumentId), 'instrumentId').to.be.true;",
+                  "    pm.expect(Number.isInteger(position.quantity) && position.quantity > 0, 'quantity').to.be",
+                  "      .true;",
+                  "    pm.expect(position.ticker === null || typeof position.ticker === 'string', 'ticker').to.be",
+                  "      .true;",
+                  "    pm.expect(position.name === null || typeof position.name === 'string', 'name').to.be.true;",
+                  "    // Both are null when the instrument has no latest price (D6).",
+                  "    pm.expect(position.marketValue === null, 'unpriced').to.eql(",
+                  "      position.totalReturnPercent === null,",
+                  "    );",
+                  "    if (index > 0) {",
+                  "      pm.expect(position.instrumentId, 'ascending order').to.be.above(",
+                  "        body.positions[index - 1].instrumentId,",
+                  "      );",
+                  "    }",
+                  "  });",
+                  "});",
+                  "",
+                  "pm.test('partialValuation is true when a position has no price (D6)', () => {",
+                  "  const unpriced = body.positions.some((position) => position.marketValue === null);",
+                  "  pm.expect(body.partialValuation).to.eql(unpriced);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/portfolio",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "portfolio"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "200 with the user's cash and positions. The values depend on the data in the database, so the tests check only the structure."
+          },
+          "response": []
+        },
+        {
+          "name": "Unknown user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 404 user-not-found', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('user-not-found');",
+                  "  pm.expect(body.detail).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/portfolio",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "portfolio"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{nonExistingUserId}}",
+                  "description": "A valid identifier with no user."
+                }
+              ]
+            },
+            "description": "404 `user-not-found`: the identifier is valid but no user has it."
+          },
+          "response": []
+        },
+        {
+          "name": "Invalid userId: not a number",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400 validation-failed on userId', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('validation-failed');",
+                  "  pm.expect(body.errors).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(body.errors.map((error) => error.path)).to.include('userId');",
+                  "});",
+                  "",
+                  "pm.test('the input is not echoed', () => {",
+                  "  pm.expect(pm.response.text()).to.not.include('abc');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/portfolio",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "portfolio"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "abc"
+                }
+              ]
+            },
+            "description": "400 `validation-failed`: `userId` must be an integer in canonical decimal. The error names the parameter and never echoes the input."
+          },
+          "response": []
+        },
+        {
+          "name": "Invalid userId: out of range",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400 validation-failed on userId', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('validation-failed');",
+                  "  pm.expect(body.errors.map((error) => error.path)).to.include('userId');",
+                  "});",
+                  "",
+                  "pm.test('the input is not echoed', () => {",
+                  "  pm.expect(pm.response.text()).to.not.include('2147483648');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/portfolio",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "portfolio"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "2147483648",
+                  "description": "One above the largest valid identifier, 2147483647."
+                }
+              ]
+            },
+            "description": "400 `validation-failed`: `userId` must be between 1 and 2147483647."
+          },
+          "response": []
+        }
+      ]
+    }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Runs after every request: every error is RFC 9457 Problem Details with a stable code.",
+          "if (pm.response.code >= 400) {",
+          "  pm.test('error is Problem Details (RFC 9457)', () => {",
+          "    pm.expect(pm.response.headers.get('Content-Type')).to.include('application/problem+json');",
+          "    const body = pm.response.json();",
+          "    pm.expect(body.type).to.eql('about:blank');",
+          "    pm.expect(body.title).to.be.a('string').that.is.not.empty;",
+          "    pm.expect(body.status).to.eql(pm.response.code);",
+          "    pm.expect(body.code).to.match(/^[a-z0-9]+(-[a-z0-9]+)*$/);",
+          "  });",
+          "}"
+        ]
+      }
+    }
+  ]
+}

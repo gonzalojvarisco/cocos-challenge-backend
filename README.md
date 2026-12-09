@@ -102,6 +102,24 @@ curl http://localhost:3000/users/7/portfolio
 
 The example's values are illustrative: they depend on the data in the database.
 
+## Postman collection
+
+The [`postman/`](postman/) directory has a Postman collection for manual checks of the API, with one folder per implemented feature, and a `Local` environment.
+
+1. Start the API (`docker compose up --build`).
+2. In Postman, import `postman/Cocos Challenge.postman_collection.json` and `postman/Local.postman_environment.json`.
+3. Select the `Local` environment, then send a request or run the collection.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `baseUrl` | `http://localhost:3000` | The API. Change it if `API_PORT` is set |
+| `existingUserId` | `1` | A user of the seed in `database/database.sql` |
+| `nonExistingUserId` | `999999` | A valid identifier with no user |
+
+The tests check status codes, response structure and Problem Details. They assert no financial values, which depend on the data in the database.
+
+The collection was verified manually in Postman against the local API seeded with `database/database.sql` (2026-12-08): 4 requests, 12 tests passed.
+
 ## Configuration
 
 Environment variables, validated at startup. `.env.example` lists them with local defaults.

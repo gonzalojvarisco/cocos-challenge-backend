@@ -5,3 +5,5 @@ coverage/
 *.log
 .env.*
 !.env.example
+# Local Postman app metadata; the collection itself lives in postman/
+.postman/
