@@ -220,6 +220,211 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Search",
+      "description": "`GET /instruments?query={text}`. Contract and rules: docs/specs/search-instruments/spec.md, sections 3 and 4.",
+      "item": [
+        {
+          "name": "Search with matches",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/json');",
+                  "});",
+                  "",
+                  "const body = pm.response.json();",
+                  "const instruments = Array.isArray(body.instruments) ? body.instruments : [];",
+                  "",
+                  "pm.test('body is a non-empty instruments list', () => {",
+                  "  pm.expect(body).to.have.all.keys('instruments');",
+                  "  pm.expect(body.instruments).to.be.an('array').that.is.not.empty;",
+                  "});",
+                  "",
+                  "pm.test('each instrument has exactly id, ticker, name and type', () => {",
+                  "  instruments.forEach((instrument) => {",
+                  "    pm.expect(instrument).to.have.all.keys('id', 'ticker', 'name', 'type');",
+                  "    pm.expect(Number.isInteger(instrument.id), 'id').to.be.true;",
+                  "    // Nullable fields: a NULL column is returned as null, never omitted.",
+                  "    for (const field of ['ticker', 'name', 'type']) {",
+                  "      pm.expect(instrument[field] === null || typeof instrument[field] === 'string', field).to",
+                  "        .be.true;",
+                  "    }",
+                  "  });",
+                  "});",
+                  "",
+                  "pm.test('the cash instrument (type exactly MONEDA) is excluded (D15)', () => {",
+                  "  pm.expect(instruments.map((instrument) => instrument.type)).to.not.include('MONEDA');",
+                  "});",
+                  "",
+                  "pm.test('instruments are ordered by id ascending', () => {",
+                  "  instruments.forEach((instrument, index) => {",
+                  "    if (index > 0) {",
+                  "      pm.expect(instrument.id, 'ascending order').to.be.above(instruments[index - 1].id);",
+                  "    }",
+                  "  });",
+                  "});",
+                  "",
+                  "pm.test('every instrument contains the search text in its ticker or name', () => {",
+                  "  const text = pm.variables.get('matchingSearchText');",
+                  "  // ASCII only: toLowerCase is not PostgreSQL's Unicode case mapping (search plan, section 7).",
+                  "  pm.expect(text, 'matchingSearchText must be ASCII').to.match(/^[\\x20-\\x7E]+$/);",
+                  "  const needle = text.trim().toLowerCase();",
+                  "  instruments.forEach((instrument) => {",
+                  "    const fields = [instrument.ticker, instrument.name].filter((value) => value !== null);",
+                  "    pm.expect(",
+                  "      fields.some((value) => value.toLowerCase().includes(needle)),",
+                  "      `instrument ${instrument.id}`,",
+                  "    ).to.be.true;",
+                  "  });",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/instruments?query={{matchingSearchText}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["instruments"],
+              "query": [
+                {
+                  "key": "query",
+                  "value": "{{matchingSearchText}}",
+                  "description": "ASCII text found in the ticker or name of at least one instrument other than the cash instrument."
+                }
+              ]
+            },
+            "description": "200 with the instruments whose ticker or name contains the text, case-insensitively, ordered by `id`. The cash instrument is never returned. The results depend on the data in the database, so the tests check the structure and the rules, not specific instruments."
+          },
+          "response": []
+        },
+        {
+          "name": "Search without matches",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/json');",
+                  "});",
+                  "",
+                  "pm.test('body is an empty instruments list', () => {",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body).to.have.all.keys('instruments');",
+                  "  pm.expect(body.instruments).to.be.an('array').that.is.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/instruments?query={{nonMatchingSearchText}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["instruments"],
+              "query": [
+                {
+                  "key": "query",
+                  "value": "{{nonMatchingSearchText}}",
+                  "description": "Text found in no instrument."
+                }
+              ]
+            },
+            "description": "200 with an empty `instruments` list: no match is not an error."
+          },
+          "response": []
+        },
+        {
+          "name": "Missing query",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400 validation-failed on query', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('validation-failed');",
+                  "  pm.expect(body.errors).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(body.errors.map((error) => error.path)).to.include('query');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/instruments",
+              "host": ["{{baseUrl}}"],
+              "path": ["instruments"]
+            },
+            "description": "400 `validation-failed`: `query` is required."
+          },
+          "response": []
+        },
+        {
+          "name": "Repeated query",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400 validation-failed on query', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('validation-failed');",
+                  "  pm.expect(body.errors).to.be.an('array').that.is.not.empty;",
+                  "  pm.expect(body.errors.map((error) => error.path)).to.include('query');",
+                  "});",
+                  "",
+                  "pm.test('the input is not echoed', () => {",
+                  "  pm.expect(pm.response.text()).to.not.include('repeat-one');",
+                  "  pm.expect(pm.response.text()).to.not.include('repeat-two');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/instruments?query=repeat-one&query=repeat-two",
+              "host": ["{{baseUrl}}"],
+              "path": ["instruments"],
+              "query": [
+                {
+                  "key": "query",
+                  "value": "repeat-one"
+                },
+                {
+                  "key": "query",
+                  "value": "repeat-two"
+                }
+              ]
+            },
+            "description": "400 `validation-failed`: a repeated `query` arrives as a list and must be a single text value. The error names the parameter and never echoes the input."
+          },
+          "response": []
+        }
+      ]
     }
   ],
   "event": [

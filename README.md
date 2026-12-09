@@ -2,7 +2,7 @@
 
 REST API for the Cocos backend challenge: portfolio, asset search, and order submission and cancellation.
 
-> **Status:** in development. The portfolio endpoint is available; asset search and orders are not implemented yet. Errors use the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details format.
+> **Status:** in development. The portfolio and asset search endpoints are available; orders are not implemented yet. Errors use the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details format.
 
 ## Prerequisites
 
@@ -137,10 +137,14 @@ The [`postman/`](postman/) directory has a Postman collection for manual checks 
 | `baseUrl` | `http://localhost:3000` | The API. Change it if `API_PORT` is set |
 | `existingUserId` | `1` | A user of the seed in `database/database.sql` |
 | `nonExistingUserId` | `999999` | A valid identifier with no user |
+| `matchingSearchText` | `ar` | ASCII text found in at least one instrument of the seed other than the cash instrument |
+| `nonMatchingSearchText` | `zzzzzz` | Text found in no instrument |
 
-The tests check status codes, response structure and Problem Details. They assert no financial values, which depend on the data in the database.
+The tests check status codes, response structure and Problem Details. They assert no financial values, which depend on the data in the database. The search tests also check the search rules: no cash instrument, `id` order, and the text in each result's ticker or name, checked only for ASCII text.
 
-The collection was verified manually in Postman against the local API seeded with `database/database.sql` (2026-12-08): 4 requests, 12 tests passed.
+The collection was verified manually in Postman, not with Newman, using the `Local` environment against the local API seeded with `database/database.sql`:
+- 2026-12-08, the Portfolio folder: 4 requests, 12 tests passed.
+- 2026-12-09, the whole collection with the Collection Runner: 8 requests, 25 tests passed (Portfolio 12, Search 13), none failed or skipped.
 
 ## Configuration
 
