@@ -1,6 +1,6 @@
 # Search Instruments — Specification
 
-- **Status:** Approved (2026-12-08). Specify and Clarify completed; Q15 to Q19 resolved (section 8). Next step: Plan, which needs approval to start.
+- **Status:** Completed (2026-12-09). Approved (2026-12-08); Specify and Clarify completed; Q15 to Q19 resolved (section 8). Implemented (`3d5f8a5`, `6455b17`); Verify completed ([search-instruments-review.md](../../audits/search-instruments-review.md)), with SR-01 and SR-02 resolved (`d4d04bc`); Postman `Search` folder run against the local API (README, "Postman collection").
 - **Feature:** search the tradable instruments by ticker or name.
 - **Requirements:** FR-2.1 to FR-2.4 ([requirements.md](../../requirements.md)).
 - **Invariants:** none. The search reads only `instruments`; it reads no orders, balances or prices.

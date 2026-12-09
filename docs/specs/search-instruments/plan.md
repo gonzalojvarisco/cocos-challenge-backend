@@ -1,6 +1,6 @@
 # Search Instruments — Technical plan
 
-- **Status:** Approved (2026-12-08), including T1–T9 and the precisions on validation, persistence and testing. Next step: Implement, which needs approval to start.
+- **Status:** Completed (2026-12-09). Approved (2026-12-08), including T1–T9 and the precisions on validation, persistence and testing. Implemented in units 1 and 2 (`3d5f8a5`, `6455b17`); Verify completed ([search-instruments-review.md](../../audits/search-instruments-review.md)), with SR-01 and SR-02 resolved (`d4d04bc`); Postman `Search` folder run against the local API (README, "Postman collection").
 - **Baseline:** commit `989217e`; [spec.md](spec.md) (Approved).
 - **Scope:** how the approved specification is built. Rules are referenced by id (`D#`, `Q#`, `AC-SR-*`) and not restated.
 
