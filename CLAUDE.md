@@ -12,11 +12,11 @@ This file evolves with the project. Update it as each step is approved.
 
 **Current status:**
 - Phase 1: completed (steps 1.1 to 1.4).
-- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Next feature: Submit Order. Next step: Specify, which needs approval to start.
+- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Current feature: Submit Order. Specification approved after Clarify (`docs/specs/submit-order/spec.md`; D41–D45). Next step: Plan, which needs approval to start.
 
 Pending:
-- ADR 0007 final design, after Q1.
-- Q1–Q3, resolved in the Clarify step of the features they affect.
+- ADR 0007 final design, in the order-submission plan (Q1 resolved: D41).
+- Q2, resolved in the Clarify step of Cancel Order.
 - Deferred findings of the Foundation review (`docs/audits/foundation-review.md`), each in the step it names.
 - Deferred findings of the Portfolio review (`docs/audits/portfolio-review.md`): PF-01 in order submission, PF-02 in Phase 3.
 - Phase 3 tasks in `docs/architecture.md`, section 14: development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use.
@@ -159,7 +159,7 @@ Database tests start one PostgreSQL container per Vitest project (`test/support/
 
 - The base schema declares camelCase columns without quotes, so PostgreSQL stores them in lowercase (`instrumentid`, `previousclose`; see `DB6`). Map them explicitly.
 - `marketdata` has a `date` column, not the `datetime` the statement mentions (`I1`).
-- `NUMERIC(10, 2)` silently rounds excess decimals: validate values before persisting them (ADR 0006, Q3).
+- `NUMERIC(10, 2)` silently rounds excess decimals: validate values before persisting them (ADR 0006, D42).
 - Never insert explicit ids in fixtures, or the `SERIAL` sequences drift. Truncate with `RESTART IDENTITY` (ADR 0006).
 - Order history is read in the order `datetime ASC, id ASC` (`D35`).
 - Never log bodies, financial data or personal data (ADR 0008).
