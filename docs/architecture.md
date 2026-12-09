@@ -41,8 +41,8 @@ src/
     portfolio/       value-portfolio.ts
     instrument/      instrument.ts, latest-price.ts
   application/
-    ports/           user-repository.ts, instrument-repository.ts, market-data-repository.ts,
-                     order-repository.ts, order-submission-repository.ts,
+    ports/           user-repository.ts, instrument-repository.ts, instrument-search.ts,
+                     market-data-repository.ts, order-repository.ts, order-submission-repository.ts,
                      read-transaction-runner.ts, transaction-runner.ts, clock.ts
     use-cases/       get-portfolio.ts, search-instruments.ts, submit-order.ts, cancel-order.ts
     errors/          application-errors.ts
@@ -52,7 +52,8 @@ src/
     clock/           system-clock.ts
     persistence/     database.ts, schema.ts, migrator.ts, drizzle-read-transaction-runner.ts,
                      drizzle-transaction-runner.ts,
-                     repositories/ (transaction-binding.ts, drizzle-*-repository.ts)
+                     repositories/ (transaction-binding.ts, drizzle-*-repository.ts,
+                                    drizzle-instrument-search.ts)
   http/
     app.ts           Express app factory (receives the use cases)
     routes/  controllers/  schemas/  presenters/  middlewares/
@@ -90,7 +91,7 @@ A `REJECTED` decision is an outcome, not an error: it is returned as a value and
 | Use case | Ports used | Transaction |
 |---|---|---|
 | `GetPortfolio` | `ReadTransactionRunner`, which provides `UserRepository`, `OrderRepository`, `InstrumentRepository` and `MarketDataRepository` bound to the transaction | One `REPEATABLE READ READ ONLY` transaction shared by all its queries, without a user lock (ADR 0005 §4) |
-| `SearchInstruments` | `InstrumentRepository` | None |
+| `SearchInstruments` | `InstrumentSearch`, implemented on the general client | None: one statement in autocommit (search plan, T1 and T2) |
 | `SubmitOrder` | `TransactionRunner` (which provides the transactional repositories), `Clock` | Per-user lock |
 | `CancelOrder` | `OrderRepository`, `TransactionRunner` | Per-user lock |
 
@@ -116,7 +117,7 @@ A `REJECTED` decision is an outcome, not an error: it is returned as a value and
 
 **Portfolio:** in one read-only snapshot (ADR 0005 §4), check that the user exists, then read the user's orders in chronological order, the instruments and the latest prices. Then `deriveAccountState`, `valuePortfolio` and the presenter (rounding, D27 and D34).
 
-**Search:** validate the query, then a case-insensitive `ILIKE` on ticker or name, excluding `MONEDA` (D14, D15). The search text is escaped before it is placed in the `ILIKE` pattern, so `%` and `_` match literally.
+**Search:** validate the query (search spec, section 4), then one query: `(column COLLATE pg_c_utf8) ILIKE pattern` on ticker or name, by `id` ascending (D14, D40, Q17). The explicit collation makes letter case follow Unicode simple case mapping whatever the database's default collation is. The search text is escaped (`\`, `%` and `_`) and bound as a parameter, so every character matches literally. The use case then removes every `MONEDA` instrument with `isCashInstrument` (D15, D39), keeping the order.
 
 ## 6. Persistence and transactions
 

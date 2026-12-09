@@ -102,6 +102,28 @@ curl http://localhost:3000/users/7/portfolio
 
 The example's values are illustrative: they depend on the data in the database.
 
+### `GET /instruments?query={text}`
+
+Searches the instruments whose ticker or name contains the text. The contract and the rules are in [docs/specs/search-instruments/spec.md](docs/specs/search-instruments/spec.md).
+
+```sh
+curl 'http://localhost:3000/instruments?query=abc'
+```
+
+```json
+{
+  "instruments": [
+    { "id": 12, "ticker": "ABC", "name": "ABC S.A.", "type": "ACCIONES" }
+  ]
+}
+```
+
+- Letter case is ignored, including accented letters and `ñ`; accents are not (`compania` does not find `Compañía`).
+- `%`, `_` and `\` match literally. The cash instrument (`MONEDA`) is never returned. Results are ordered by `id`, without pagination; no match returns an empty list.
+- `query` is required, a single value, without control characters, and at most 255 characters after trimming surrounding whitespace. Otherwise: `400 validation-failed`. Other query parameters are ignored.
+
+The example's values are illustrative: they depend on the data in the database.
+
 ## Postman collection
 
 The [`postman/`](postman/) directory has a Postman collection for manual checks of the API, with one folder per implemented feature, and a `Local` environment.
