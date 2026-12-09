@@ -1,4 +1,4 @@
-import { availableCash, type AccountState } from './account-state.js';
+import { availableCash, availableShares, type AccountState } from './account-state.js';
 
 /**
  * Whether the user is in financial inconsistency (D31): the available cash is
@@ -10,8 +10,8 @@ export function detectFinancialInconsistency(state: AccountState): boolean {
   if (availableCash(state).isNegative()) {
     return true;
   }
-  for (const balance of state.instruments.values()) {
-    if (balance.holding - balance.reservedShares < 0n) {
+  for (const instrumentId of state.instruments.keys()) {
+    if (availableShares(state, instrumentId) < 0n) {
       return true;
     }
   }

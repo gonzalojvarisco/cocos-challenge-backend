@@ -88,6 +88,15 @@ export function availableCash(state: AccountState): Money {
 }
 
 /**
+ * Holding − reserved shares of one instrument (D3): zero for an instrument no
+ * order touched. Negative only with inconsistent historical data (D31).
+ */
+export function availableShares(state: AccountState, instrumentId: number): bigint {
+  const balance = state.instruments.get(instrumentId) ?? NO_BALANCE;
+  return balance.holding - balance.reservedShares;
+}
+
+/**
  * A `FILLED` BUY. While the holding is > 0, the weighted average of D2.
  * A BUY that turns a holding ≤ 0 into > 0 opens a position at its own price;
  * one that leaves it ≤ 0 leaves no average cost (D37).

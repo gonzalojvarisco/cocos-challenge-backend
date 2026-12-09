@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   availableCash,
+  availableShares,
   deriveAccountState,
   type AccountOrder,
   type AccountState,
@@ -251,6 +252,49 @@ describe('deriveAccountState: the cash instrument (D39)', () => {
     const state = deriveAccountState([cashIn(1000), buy(10, '1.00', { instrumentId: CASH_ID })]);
     expect(state.cashBalance.cents).toBe(cents('990'));
     expectBalance(state, { holding: 10n, averageCost: ars('1') }, CASH_ID);
+  });
+});
+
+describe('availableShares: holding − reserved shares (D3)', () => {
+  it('is the holding when nothing is reserved', () => {
+    const state = deriveAccountState([buy(10, '1.00'), sell(3, '1.00')]);
+    expect(availableShares(state, STOCK_ID)).toBe(7n);
+  });
+
+  it('subtracts the shares reserved by NEW SELLs of the instrument', () => {
+    const state = deriveAccountState([
+      buy(10, '1.00'),
+      sell(4, '1.00', { status: 'NEW' }),
+      sell(2, '1.00', { status: 'NEW', instrumentId: OTHER_ID }),
+    ]);
+    expect(availableShares(state, STOCK_ID)).toBe(6n);
+    expect(availableShares(state, OTHER_ID)).toBe(-2n);
+  });
+
+  it('ignores REJECTED and CANCELLED orders, NEW BUYs and FILLED cash movements', () => {
+    const state = deriveAccountState([
+      cashIn(100),
+      buy(10, '1.00'),
+      buy(5, '1.00', { status: 'NEW' }),
+      ...(['REJECTED', 'CANCELLED'] as const).flatMap((status) => [
+        buy(7, '1.00', { status }),
+        sell(9, '1.00', { status }),
+      ]),
+    ]);
+    expect(availableShares(state, STOCK_ID)).toBe(10n);
+  });
+
+  it('is zero for an instrument no order touched', () => {
+    expect(availableShares(deriveAccountState([buy(10, '1.00')]), OTHER_ID)).toBe(0n);
+  });
+
+  it('is negative with inconsistent historical data (D31)', () => {
+    const state = deriveAccountState([
+      buy(5, '1.00'),
+      sell(3, '1.00'),
+      sell(4, '1.00', { status: 'NEW' }),
+    ]);
+    expect(availableShares(state, STOCK_ID)).toBe(-2n);
   });
 });
 
