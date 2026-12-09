@@ -12,7 +12,7 @@ This file evolves with the project. Update it as each step is approved.
 
 **Current status:**
 - Phase 1: completed (steps 1.1 to 1.4).
-- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Current feature: Search Instruments. Specification and plan approved (`docs/specs/search-instruments/spec.md`, `docs/specs/search-instruments/plan.md`). Next step: Implement, which needs approval to start.
+- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Current feature: Search Instruments. Specification and plan approved (`docs/specs/search-instruments/spec.md`, `docs/specs/search-instruments/plan.md`); Implement completed. Next step: Verify (`/engineering-review search-instruments`), which needs approval to start.
 
 Pending:
 - ADR 0007 final design, after Q1.
@@ -102,6 +102,7 @@ Pragmatic hexagonal architecture, combining functional programming with selectiv
 - Apply SOLID where it adds value; do not force patterns.
 - **Financial writes** (order submission, cancellation) go only through `TransactionRunner.runForUser`. It locks the user first, and every read, validation and write shares that transaction (ADR 0005). `TransactionRunner` is an application port; its Drizzle implementation lives in infrastructure.
 - **Portfolio reads** run all their queries in one `REPEATABLE READ READ ONLY` transaction, through `ReadTransactionRunner.runReadOnly`. Its repositories exist only inside that transaction; none is bound to the general client (ADR 0005, portfolio plan T1).
+- **Instrument search** is one statement on the general client, through the `InstrumentSearch` port, with the explicit collation `pg_c_utf8` (D40). The use case excludes the cash instrument with `isCashInstrument`.
 - **Account state** is always derived from `orders` in the domain. No materialized balances, positions or reservations (ADR 0004).
 - **Money:** never use `number` for money. Use the `domain/shared` types (`bigint` cents and exact fractions) and round only in presenters (ADR 0002).
 
