@@ -298,5 +298,6 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 | ADR 0007 | Final idempotency table design | Order-submission plan, after Q1 |
 | Foundation review | Deferred findings, each with the step that resolves it | [docs/audits/foundation-review.md](audits/foundation-review.md) |
 | Portfolio review | Deferred findings: PF-01 (order submission; `marketdata.close` in Phase 3) and PF-02 (Phase 3) | [docs/audits/portfolio-review.md](audits/portfolio-review.md) |
+| Search Instruments review | Pending findings: SR-01 (tests) and SR-02 (this document, section 4), both resolved before the feature closes | [docs/audits/search-instruments-review.md](audits/search-instruments-review.md) |
 
 Q4 and Q5 were resolved as D33 and D34.
