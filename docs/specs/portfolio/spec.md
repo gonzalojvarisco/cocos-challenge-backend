@@ -127,7 +127,8 @@ All errors are RFC 9457 Problem Details (`application/problem+json`) with a stab
 | `userId` is not a valid identifier | 400 | `validation-failed` | `errors` names the path parameter; the input is never echoed |
 | Unknown user | 404 | `user-not-found` | Static `detail` |
 | A value cannot be emitted as an exact JSON number (ADR 0002) | 500 | `internal-error` | Generic body; the error is logged without financial data |
-| Any other unexpected failure, including an unavailable database | 500 | `internal-error` | Generic body. `503` is reserved for lock timeouts and deadlocks in operations, which a portfolio read cannot cause (ADR 0005) |
+| No database connection within `DB_CONNECTION_TIMEOUT_MS`, or none can be established (PERS-02; ADR 0005 §6, decided in the order-submission plan, T2 and T4) | 503 | `temporarily-unavailable` | Generic body, no `detail`. Nothing was read; a retry is safe |
+| Any other unexpected failure | 500 | `internal-error` | Generic body. A portfolio read takes no lock, so it never answers `503` for a lock timeout or a deadlock (ADR 0005) |
 
 ## 5. Scenarios
 

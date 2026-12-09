@@ -11,6 +11,8 @@ describe('loadConfig', () => {
       databaseUrl: DATABASE_URL,
       dbPoolMax: 10,
       dbLockTimeoutMs: 5000,
+      dbConnectionTimeoutMs: 5000,
+      dbIdleInTransactionTimeoutMs: 10000,
       logLevel: 'info',
     });
   });
@@ -21,6 +23,8 @@ describe('loadConfig', () => {
       PORT: '8080',
       DB_POOL_MAX: '3',
       DB_LOCK_TIMEOUT_MS: '250',
+      DB_CONNECTION_TIMEOUT_MS: '750',
+      DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: '1500',
       LOG_LEVEL: 'debug',
       NODE_ENV: 'test',
     });
@@ -29,8 +33,22 @@ describe('loadConfig', () => {
       port: 8080,
       dbPoolMax: 3,
       dbLockTimeoutMs: 250,
+      dbConnectionTimeoutMs: 750,
+      dbIdleInTransactionTimeoutMs: 1500,
       logLevel: 'debug',
       nodeEnv: 'test',
+    });
+  });
+
+  it('accepts timeouts up to 2^31 - 1 ms, the largest a timer and PostgreSQL take', () => {
+    const config = loadConfig({
+      DATABASE_URL,
+      DB_CONNECTION_TIMEOUT_MS: '2147483647',
+      DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: '2147483647',
+    });
+    expect(config).toMatchObject({
+      dbConnectionTimeoutMs: 2147483647,
+      dbIdleInTransactionTimeoutMs: 2147483647,
     });
   });
 
@@ -45,6 +63,15 @@ describe('loadConfig', () => {
     ['non-numeric PORT', { DATABASE_URL, PORT: 'abc' }],
     ['out-of-range PORT', { DATABASE_URL, PORT: '70000' }],
     ['zero lock timeout', { DATABASE_URL, DB_LOCK_TIMEOUT_MS: '0' }],
+    ['zero connection timeout', { DATABASE_URL, DB_CONNECTION_TIMEOUT_MS: '0' }],
+    ['fractional connection timeout', { DATABASE_URL, DB_CONNECTION_TIMEOUT_MS: '1.5' }],
+    // A Node.js timer above 2^31 - 1 ms silently fires after 1 ms.
+    ['connection timeout above 2^31 - 1', { DATABASE_URL, DB_CONNECTION_TIMEOUT_MS: '2147483648' }],
+    ['zero idle-in-transaction timeout', { DATABASE_URL, DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: '0' }],
+    [
+      'idle-in-transaction timeout above 2^31 - 1',
+      { DATABASE_URL, DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: '2147483648' },
+    ],
     ['unknown LOG_LEVEL', { DATABASE_URL, LOG_LEVEL: 'verbose' }],
   ])('rejects %s', (_case, env) => {
     expect(() => loadConfig(env)).toThrow(ConfigError);

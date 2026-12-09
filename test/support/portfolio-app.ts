@@ -18,12 +18,21 @@ import { silentLogger } from './silent-logger.js';
  * data is created by each test (never the seed).
  */
 
-/** The application exactly as `main.ts` builds it, on the test database. */
+/**
+ * The application exactly as `main.ts` builds it, on the test database. `env`
+ * overrides or adds environment variables, validated by `loadConfig`.
+ */
 export function startApplication(
   databaseUrl: string,
   logger: Logger = silentLogger(),
+  env: Readonly<Record<string, string>> = {},
 ): Application {
-  const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: databaseUrl, DB_POOL_MAX: '4' });
+  const config = loadConfig({
+    NODE_ENV: 'test',
+    DATABASE_URL: databaseUrl,
+    DB_POOL_MAX: '4',
+    ...env,
+  });
   return buildApplication(config, logger);
 }
 

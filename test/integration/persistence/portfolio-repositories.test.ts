@@ -31,7 +31,7 @@ let runner: DrizzleReadTransactionRunner;
 
 beforeAll(() => {
   database = createDatabase({ url: databaseUrl, poolMax: 2, logger: silentLogger() });
-  runner = new DrizzleReadTransactionRunner(database.db);
+  runner = new DrizzleReadTransactionRunner(database.transactions);
 });
 
 afterAll(async () => {
@@ -88,7 +88,7 @@ describe('OrderRepository', () => {
 
     // Without index scans, which would return equal timestamps by id anyway:
     // only the `ORDER BY …, id` of the query can put the rewritten row first.
-    const withoutIndexes = await runInReadOnlySnapshot(database.db, async (binding) => {
+    const withoutIndexes = await runInReadOnlySnapshot(database.transactions, async (binding) => {
       await binding.transaction().execute(sql`SET LOCAL enable_indexscan = off`);
       await binding.transaction().execute(sql`SET LOCAL enable_bitmapscan = off`);
       await binding.transaction().execute(sql`SET LOCAL enable_indexonlyscan = off`);

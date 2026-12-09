@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
+import { TemporarilyUnavailableError } from '../../../src/application/errors/application-errors.js';
 import type { ReadRepositories } from '../../../src/application/ports/read-transaction-runner.js';
 import {
   createDatabase,
@@ -17,6 +18,7 @@ import {
   createOrder,
   createUser,
 } from '../../support/portfolio-fixtures.js';
+import { deferred, settlementWithin, type Settlement } from '../../support/promises.js';
 import { silentLogger } from '../../support/silent-logger.js';
 
 /*
@@ -32,7 +34,7 @@ let runner: DrizzleReadTransactionRunner;
 
 beforeAll(() => {
   database = createDatabase({ url: databaseUrl, poolMax: 1, logger: silentLogger() });
-  runner = new DrizzleReadTransactionRunner(database.db);
+  runner = new DrizzleReadTransactionRunner(database.transactions);
 });
 
 afterAll(async () => {
@@ -86,7 +88,7 @@ async function commitConcurrentChange(userId: number, instrumentId: number): Pro
 
 describe('runInReadOnlySnapshot (ADR 0005 §4)', () => {
   it('runs in a REPEATABLE READ READ ONLY transaction', async () => {
-    const settings = await runInReadOnlySnapshot(database.db, async (binding) => {
+    const settings = await runInReadOnlySnapshot(database.transactions, async (binding) => {
       const tx = binding.transaction();
       const isolation = await tx.execute<{ transaction_isolation: string }>(
         sql`SHOW transaction_isolation`,
@@ -102,7 +104,7 @@ describe('runInReadOnlySnapshot (ADR 0005 §4)', () => {
 
   it('refuses writes (SQLSTATE 25006), and the database is unchanged', async () => {
     const error = await rejection(
-      runInReadOnlySnapshot(database.db, (binding) =>
+      runInReadOnlySnapshot(database.transactions, (binding) =>
         binding.transaction().insert(users).values({}),
       ),
     );
@@ -119,7 +121,7 @@ describe('runInReadOnlySnapshot (ADR 0005 §4)', () => {
     const failure = new Error('work failed');
 
     const error = await rejection(
-      runInReadOnlySnapshot(database.db, async (binding) => {
+      runInReadOnlySnapshot(database.transactions, async (binding) => {
         await binding.transaction().execute(sql`SELECT 1`);
         throw failure;
       }),
@@ -135,7 +137,7 @@ describe('runInReadOnlySnapshot (ADR 0005 §4)', () => {
 
   it('rolls back after a failed statement, so the connection is reusable', async () => {
     const error = await rejection(
-      runInReadOnlySnapshot(database.db, (binding) =>
+      runInReadOnlySnapshot(database.transactions, (binding) =>
         binding.transaction().execute(sql`SELECT 1 / 0`),
       ),
     );
@@ -238,5 +240,48 @@ describe('DrizzleReadTransactionRunner: no user lock (ADR 0005 §4)', () => {
         await locker.query('ROLLBACK');
       }
     });
+  });
+});
+
+describe('DrizzleReadTransactionRunner: pool exhaustion (PERS-02)', () => {
+  it('answers 503 when no connection is free within the connection timeout, instead of waiting', async () => {
+    const small = createDatabase({
+      url: databaseUrl,
+      poolMax: 1,
+      logger: silentLogger(),
+      connectionTimeoutMs: 200,
+    });
+    const reads = new DrizzleReadTransactionRunner(small.transactions);
+    const firstHolding = deferred();
+    const firstMayFinish = deferred();
+    const first = reads.runReadOnly(async (r) => {
+      const exists = await r.users.exists(1);
+      firstHolding.resolve();
+      await firstMayFinish.promise;
+      return exists;
+    });
+    let attempted: Promise<boolean> | undefined;
+    let second: Settlement<boolean>;
+    try {
+      await Promise.race([firstHolding.promise, first]);
+      attempted = reads.runReadOnly((r) => r.users.exists(1));
+      // Ten times the connection timeout: without one, the read would still be waiting.
+      second = await settlementWithin(attempted, 2000);
+    } finally {
+      firstMayFinish.resolve();
+      await Promise.allSettled([first, attempted]);
+    }
+
+    try {
+      expect(second.status).toBe('rejected');
+      const error = second.status === 'rejected' ? second.reason : undefined;
+      expect(error).toBeInstanceOf(TemporarilyUnavailableError);
+      expect(error).toMatchObject({ code: 'temporarily-unavailable' });
+      expect(await first).toBe(false);
+      // The pool recovers: the next read gets the connection back.
+      expect(await reads.runReadOnly((r) => r.users.exists(1))).toBe(false);
+    } finally {
+      await small.close();
+    }
   });
 });

@@ -109,7 +109,7 @@ describe('AC-PF-36: one snapshot per read', () => {
 
   beforeAll(() => {
     database = createDatabase({ url: databaseUrl, poolMax: 2, logger: silentLogger() });
-    runner = new GatedRunner(new DrizzleReadTransactionRunner(database.db));
+    runner = new GatedRunner(new DrizzleReadTransactionRunner(database.transactions));
     app = createApp({
       logger: silentLogger(),
       routers: [portfolioRouter(new GetPortfolio(runner))],
