@@ -1,6 +1,6 @@
 # Architecture
 
-- **Status:** Approved (step 1.3, 2026-12-07). ADR 0003 was verified in practice in step 1.4. ADR 0007 is finalized in the order-submission plan (Q1 resolved: D41).
+- **Status:** Approved (step 1.3, 2026-12-07). ADR 0003 was verified in practice in step 1.4. ADR 0007 was finalized with the [order-submission plan](specs/submit-order/plan.md) (2026-12-09), which also updated ADR 0005 and ADR 0006. Their order-submission decisions are approved but not implemented yet; this document is brought in line with them as each unit is implemented (plan, section 13).
 - **Date:** 2026-12-07
 
 This document describes how the system is built to meet [requirements.md](requirements.md) and [domain/invariants.md](domain/invariants.md). Business rules are referenced by id (`D#`, `A#`, `INV-*`) and not restated. Significant decisions have their own ADR in [adr/](adr/), with alternatives and trade-offs. This document summarizes them.
@@ -13,7 +13,7 @@ This document describes how the system is built to meet [requirements.md](requir
 | [0004](adr/0004-derived-account-state.md) | Account state derived on demand; no materialized tables | Accepted |
 | [0005](adr/0005-concurrency-control-and-transactions.md) | Per-user row lock in `READ COMMITTED` transactions; `REPEATABLE READ READ ONLY` portfolio reads; transaction-local lock timeout | Accepted |
 | [0006](adr/0006-baseline-schema-changes.md) | Integrity constraints, composite index, deterministic order; seed data untouched | Accepted |
-| [0007](adr/0007-idempotency-storage.md) | Separate `order_submissions` table | Accepted conceptually; final design in the order-submission plan (Q1 resolved: D41) |
+| [0007](adr/0007-idempotency-storage.md) | Separate `order_submissions` table: the original status, value comparison against the joined order, a composite foreign key to the user's order | Accepted (2026-12-09); not implemented yet |
 | [0008](adr/0008-logging.md) | `pino` for structured logging | Accepted |
 
 ## 1. Layers
@@ -74,8 +74,7 @@ test/
 
 | Element | Form | Responsibility | Invariants |
 |---|---|---|---|
-| `Money`, `Quantity`, `Fraction` | Immutable classes | Exact arithmetic (ADR 0002) | INV-N1–INV-N4 |
-| `Order` | Entity class | Structural validity at creation; the `NEW → CANCELLED` transition through `cancel()`; immutability otherwise | INV-O1–INV-O6 |
+| `Money`, `Fraction` | Immutable classes | Exact arithmetic (ADR 0002). Quantities are `bigint` with explicit ranges | INV-N1–INV-N4 |
 | `Instrument`, `isCashInstrument(instrument)` | Read-only type; pure function | Identification and type; the cash instrument is the one whose type is exactly `MONEDA` (D39) | INV-O3, INV-P5 |
 | `latestPrice(close)` | Pure function | The latest `close` is a price only if it is positive (D33, D38) | INV-P5, INV-P6 |
 | `deriveAccountState(orders)` | Pure function | Folds the orders chronologically into the cash balance, reservations, holdings and weighted average cost (A6, D2, D3, D37) | INV-B3, INV-B4, INV-B5, INV-P1 |
@@ -85,6 +84,10 @@ test/
 | `valuePortfolio(state, instruments, closes)` | Pure function | Positions, total value, return, partial valuation (D1, D4–D6, D38, D39) | INV-P5, INV-P6 |
 
 A `REJECTED` decision is an outcome, not an error: it is returned as a value and persisted.
+
+There is no `Order` entity class and no `Quantity` class (order-submission plan, T11, approved 2026-12-09):
+- **Order submission** uses read-only value types (`NewOrder`, `SubmittedOrder`), pure functions and `bigint` quantities with explicit ranges, and reuses `Money` and `Fraction`.
+- **Cancel Order** evaluates in its own plan whether an `Order` entity with a `cancel()` behavior is needed.
 
 ## 4. Use cases and ports
 
@@ -110,10 +113,10 @@ A `REJECTED` decision is an outcome, not an error: it is returned as a value and
    4. Determine the execution price: for MARKET, the latest price, and an invalid request if there is none (D10); for LIMIT, the limit price.
    5. Compute the quantity from the amount if needed. Zero shares is an invalid request (D9).
    6. Load the user's orders, then `deriveAccountState` and `evaluateOrder`.
-   7. Create the `Order` with `Clock.now()`, then insert the order and its submission record.
+   7. Build the new order with `Clock.now()`, then insert the order and its submission record. The detailed flow, approved and not implemented yet, is in the [order-submission plan](specs/submit-order/plan.md), section 6.
 3. `http`: respond with the order, including `REJECTED` ones. The status codes follow section 8.
 
-**Cancel order:** read the order only to learn its owner, and discard that read. Then `runForUser(owner)`: re-read the order under the lock, call `order.cancel()` and run the conditional update. If Q2 makes the request carry the user id, lock that user directly (ADR 0005 §2).
+**Cancel order:** read the order only to learn its owner, and discard that read. Then `runForUser(owner)`: re-read the order under the lock, check the `NEW → CANCELLED` transition (INV-O5) and run the conditional update. Whether an `Order` entity models that transition is decided in the Cancel Order plan. If Q2 makes the request carry the user id, lock that user directly (ADR 0005 §2).
 
 **Portfolio:** in one read-only snapshot (ADR 0005 §4), check that the user exists, then read the user's orders in chronological order, the instruments and the latest prices. Then `deriveAccountState`, `valuePortfolio` and the presenter (rounding, D27 and D34).
 
@@ -125,14 +128,16 @@ A `REJECTED` decision is an outcome, not an error: it is returned as a value and
 - **Baseline and migrations:** ADR 0003.
 - **Transactions:** a `READ COMMITTED` transaction that locks the `users` row first, then reads, validates and writes, all in the same transaction (ADR 0005).
   - Locks are always acquired in the same order, which prevents lock-order deadlocks between this system's transactions. Deadlocks are not ruled out absolutely; PostgreSQL detects them and aborts one transaction, which is rolled back.
-  - Lock waits are bounded by `SET LOCAL lock_timeout`, from `DB_LOCK_TIMEOUT_MS` (default 5000 ms).
+  - Lock waits are bounded by a transaction-local lock timeout from `DB_LOCK_TIMEOUT_MS` (default 5000 ms). It is set with `SELECT set_config('lock_timeout', $1, true)` inside an explicitly managed transaction lifecycle (ADR 0005 §5 and §6; approved 2026-12-09, not implemented yet).
   - A lock timeout or a deadlock rolls back the whole transaction and is reported as a retryable 503 (D36). There are no automatic retries.
 - **Portfolio reads:** every query runs in one `REPEATABLE READ READ ONLY` transaction, without a user lock (ADR 0005 §4).
 - **Schema changes (ADR 0006):**
   - `CHECK` and `NOT NULL` constraints on `orders`.
   - A composite index `orders (userid, datetime, id)`.
   - `NOT NULL` and `UNIQUE (instrumentid, date)` on `marketdata`.
-  - The idempotency table is designed in the order-submission plan (ADR 0007, D41).
+  - Approved, not implemented yet:
+    - migration 0003: order prices exclude `NaN` (PF-01);
+    - migration 0004: `UNIQUE (userid, id)` on `orders` and the `order_submissions` table (ADR 0006, ADR 0007, D41).
 - **Chronological order of orders:** `datetime ASC, id ASC` (D35). It is deterministic even when timestamps are equal. The limitation if the clock goes backwards is documented in D35.
 - **No silent rounding:** values are validated (at most 2 decimals, within range) before they reach `NUMERIC(10, 2)`, which would otherwise round them silently (ADR 0006, D42).
 - **Sequences:** test fixtures never insert explicit ids. Truncation uses `RESTART IDENTITY` (ADR 0006).
@@ -278,14 +283,14 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 
 | Invariants | Guaranteed by |
 |---|---|
-| INV-O1–INV-O5 | The `Order` entity, zod schemas, database constraints (ADR 0006) |
+| INV-O1–INV-O5 | Domain functions (`evaluateOrder` and the storable-order checks of the order-submission plan, T11 and T12), zod schemas, database constraints (ADR 0006) |
 | INV-O6 | Repositories expose only inserts and the conditional status update; no delete |
 | INV-B1–INV-B6, INV-M1–INV-M4 | `evaluateOrder` and `deriveAccountState`, inside the per-user transaction |
 | INV-P1, INV-P5, INV-P6 | `deriveAccountState`, `valuePortfolio`, `detectFinancialInconsistency` |
 | INV-P2 | Not applicable: no precomputed state (ADR 0004) |
 | INV-P3, INV-P4 | Responses sent after commit; portfolio reads from one read-only snapshot through `ReadTransactionRunner` (ADR 0005 §4) |
 | INV-A1–INV-A3, INV-I5 | `TransactionRunner` with the per-user lock (ADR 0005) |
-| INV-I1–INV-I4 | `order_submissions` inside the same transaction (ADR 0007; contract D41, design in the order-submission plan) |
+| INV-I1–INV-I4 | `order_submissions` inside the same transaction (ADR 0007; contract D41) |
 | INV-N1–INV-N4 | The exact-arithmetic module and the rounding function (ADR 0002) |
 
 ## 16. Open items
@@ -295,7 +300,7 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 | Q2 | Cancellation ownership | Clarify of Cancel Order |
 | Phase 3 hardening tasks | Development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use (section 14) | Phase 3 |
 | Neon migration | Q6 (console access), inspection immediately before migrating, backup and recovery including the migration history, pending migrations, then verifying the API against Neon (ADR 0003). Inspection of 2026-12-08: [docs/audits/neon-inspection.md](audits/neon-inspection.md) | Phase 3 |
-| ADR 0007 | Final idempotency table design | Order-submission plan (Q1 resolved: D41) |
+| Submit Order implementation | Units 1–10 and the verifications V1–V9 of the plan. ADR 0007 is final (Accepted 2026-12-09) | [Order-submission plan](specs/submit-order/plan.md), sections 12 and 14 |
 | Foundation review | Deferred findings, each with the step that resolves it | [docs/audits/foundation-review.md](audits/foundation-review.md) |
 | Portfolio review | Deferred findings: PF-01 (order submission; `marketdata.close` in Phase 3) and PF-02 (Phase 3) | [docs/audits/portfolio-review.md](audits/portfolio-review.md) |
 | Search Instruments review | SR-01 and SR-02 resolved; no deferred findings | [docs/audits/search-instruments-review.md](audits/search-instruments-review.md) |

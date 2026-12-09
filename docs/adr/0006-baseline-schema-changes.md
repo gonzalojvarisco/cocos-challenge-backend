@@ -1,8 +1,8 @@
 # ADR 0006 — Baseline schema changes
 
-- **Status:** Accepted (2026-12-07)
+- **Status:** Accepted (2026-12-07). Updated on 2026-12-09 by the order-submission plan: migrations 0003 (finding PF-01) and 0004 (ADR 0007). Not implemented yet.
 - **Date:** 2026-12-07
-- **Related:** DB1–DB9, A1, D2, D29, D33, D35, Q3, INV-O1, INV-O2, ADR 0002, ADR 0003, ADR 0004, ADR 0005, ADR 0007
+- **Related:** DB1–DB9, A1, D2, D29, D33, D35, D38, D42, INV-O1, INV-O2, ADR 0002, ADR 0003, ADR 0004, ADR 0005, ADR 0007; finding PF-01 ([portfolio-review.md](../audits/portfolio-review.md))
 
 ## Context
 
@@ -20,7 +20,7 @@ The challenge allows the schema to be changed with justification. Each `DB#` obs
 | DB6 lowercase column names | No | Renaming adds churn and no function. They are mapped in the Drizzle schema (ADR 0003). |
 | DB7 missing constraints and indexes | **Partly** | See the changes below. |
 | DB8 `orders.size INT` for cash amounts | No | Creating cash movements is out of scope (D12). Documented as a limitation. |
-| DB9 `orders.price NUMERIC(10, 2)` | No | It bounds the inputs (Q3), and that is enough. |
+| DB9 `orders.price NUMERIC(10, 2)` | No | It bounds the inputs (D42), and that is enough. |
 
 ## Options for the integrity constraints
 
@@ -64,7 +64,7 @@ CREATE INDEX orders_userid_datetime_id_idx ON orders (userid, datetime, id);
 | `orders_side_check` | INV-O2. The cash sides stay allowed because the history contains them (D12). | Seed values: `BUY` 6, `SELL` 3, `CASH_IN` 1, `CASH_OUT` 1. |
 | `orders_type_check` | INV-O2 | Seed values: `MARKET` 7, `LIMIT` 4. |
 | `orders_status_check` | INV-O2 | Seed values: `FILLED` 7, `NEW` 2, `CANCELLED` 1, `REJECTED` 1. |
-| `orders_size_check`, `orders_price_check` | INV-O1 | All seed sizes and prices are > 0. |
+| `orders_size_check`, `orders_price_check` | INV-O1 | All seed sizes and prices are > 0. `price > 0` alone admits `NaN`; migration 0003 closes that gap. |
 | Composite index `(userid, datetime, id)` | Every operation and portfolio read loads the user's orders in chronological order (ADR 0004). The index serves both the filter and the order, with no sort step. It supersedes a single-column `(userid)` index, which the composite index's prefix already covers. PostgreSQL does not index foreign keys automatically. | Not applicable (an index). |
 
 **Deterministic chronological order.** D2 applies `FILLED` orders "in chronological order", but nothing prevents two orders from having the same `datetime`. The proposed total order is **`datetime ASC, id ASC`**.
@@ -100,11 +100,42 @@ ALTER TABLE marketdata
 
 - PostgreSQL **silently rounds** a value with more than 2 decimals written into `NUMERIC(10, 2)`. Values outside the range (`abs ≥ 10^8`) raise an error, and so do `INT` overflows of `size`.
 - The application must therefore never rely on the database to round. Every price and amount is validated to at most 2 decimals and within the column range before it is persisted, and every size must fit in `INT`.
-- The exact input limits are part of Q3, and ADR 0002 performs the conversion.
+- The exact input limits are D42, and ADR 0002 performs the conversion.
 
-### Migration 0003 — `order_submissions`
+### Migration 0003 — order prices exclude `NaN` (finding PF-01)
 
-Pending Q1 (ADR 0007). Not designed here.
+**The gap.** PostgreSQL orders `NaN` above every number, so `NaN > 0` is true and `orders_price_check` accepts a `NaN` price. Reproduced on PostgreSQL 18 by the portfolio review:
+- a stored `NaN` makes that user's portfolio answer `500` permanently, because `Money.parse` rejects it;
+- the system fails closed, but the database does not prevent the state, although this ADR and the repository comment said it did.
+
+```sql
+ALTER TABLE orders DROP CONSTRAINT orders_price_check;
+ALTER TABLE orders ADD CONSTRAINT orders_price_check CHECK (price > 0 AND price <> 'NaN'::numeric);
+```
+
+| Option | Advantages | Costs |
+|---|---|---|
+| **A. Redefine `orders_price_check` with the same name** | One check holds the whole rule, and constraint names do not change | A `DROP` and an `ADD` |
+| B. Add `orders_price_not_nan_check` | An `ADD` only | Two constraints for one rule |
+
+**Decision: A.**
+- **Semantics:** PostgreSQL treats every `NaN` as equal, so `price <> 'NaN'` excludes it.
+- **Compatibility:** the baseline has no `NaN` price. A pre-initialized database that had one would stop the migration explicitly; the inspection script counts such rows, as an aggregate, before any migration (ADR 0003).
+- **`marketdata.close`** admits `NaN` as well. The order flows treat it as invalid stored data (`500`, never "no price"). The future `close` constraint (D38, Phase 3) must exclude `NaN` with the same criterion.
+
+### Migration 0004 — `order_submissions` (ADR 0007)
+
+**On `orders`:** `orders_userid_id_key UNIQUE (userid, id)`.
+- **Purpose:** it is the target of the composite foreign key of `order_submissions`, so that an identity can only reference an order of its own user.
+- **Primary key:** `id` stays the primary key.
+- **Compatibility:** the constraint cannot fail on existing data, because `id` is already unique.
+- **Cost:** one more index maintained on each order insert.
+
+The table, its constraints and their alternatives are defined in ADR 0007.
+
+**Checks** exclude `NaN` from `order_submissions.amount` with the same criterion as migration 0003.
+
+**Collation:** the identity key is declared `COLLATE "C"`, so that its equality is byte-wise and independent of the database's default collation. Drizzle columns have no collation option, so the column is declared through a Drizzle custom type. A test asserts the resulting collation.
 
 ### Not adopted
 
