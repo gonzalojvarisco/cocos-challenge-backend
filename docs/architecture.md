@@ -95,7 +95,7 @@ A `REJECTED` decision is an outcome, not an error: it is returned as a value and
 | `SubmitOrder` | `TransactionRunner` (which provides the transactional repositories), `Clock` | Per-user lock |
 | `CancelOrder` | `OrderRepository`, `TransactionRunner` | Per-user lock |
 
-`ReadTransactionRunner.runReadOnly(work)` (`application/ports/read-transaction-runner.ts`) is the only way to read the portfolio. Its implementation, `DrizzleReadTransactionRunner`, creates the repositories inside the transaction, bound to it through a `TransactionBinding` that is closed when the transaction ends; no repository is bound to the general client (portfolio plan, T1).
+`ReadTransactionRunner.runReadOnly(work)` (`application/ports/read-transaction-runner.ts`) is the only way to read the portfolio. Its implementation, `DrizzleReadTransactionRunner`, creates the repositories inside the transaction, bound to it through a `TransactionBinding` that is closed when the transaction ends; no portfolio repository is bound to the general client (portfolio plan, T1).
 
 `TransactionRunner.runForUser(userId, work)` is the only way to perform a financial write. `TransactionRunner` is an application port (`application/ports/transaction-runner.ts`). Its implementation, `DrizzleTransactionRunner`, lives in `infrastructure/persistence/` and is injected by the composition root. Inside it, the user's lock comes first, and every query, validation and write that follows shares that same transaction. The application states that the work must be serialized per user; the infrastructure decides how (ADR 0005 §1).
 
@@ -298,6 +298,6 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 | ADR 0007 | Final idempotency table design | Order-submission plan, after Q1 |
 | Foundation review | Deferred findings, each with the step that resolves it | [docs/audits/foundation-review.md](audits/foundation-review.md) |
 | Portfolio review | Deferred findings: PF-01 (order submission; `marketdata.close` in Phase 3) and PF-02 (Phase 3) | [docs/audits/portfolio-review.md](audits/portfolio-review.md) |
-| Search Instruments review | Pending findings: SR-01 (tests) and SR-02 (this document, section 4), both resolved before the feature closes | [docs/audits/search-instruments-review.md](audits/search-instruments-review.md) |
+| Search Instruments review | SR-01 and SR-02 resolved; no deferred findings | [docs/audits/search-instruments-review.md](audits/search-instruments-review.md) |
 
 Q4 and Q5 were resolved as D33 and D34.

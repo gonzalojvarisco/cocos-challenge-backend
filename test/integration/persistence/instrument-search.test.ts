@@ -235,4 +235,37 @@ describe('DrizzleInstrumentSearch on a database whose default collation is C', (
     expect(ids(await search.search('Energia'))).toEqual([plainEnergia]);
     expect(ids(await search.search('ÑÍ'))).toEqual([compania]);
   });
+
+  it('AC-SR-08: matches a non-ASCII ticker in both letter-case directions, by the ticker alone (SR-01)', async () => {
+    const db = database!.db;
+    // ASCII names that do not contain the queries: only the ticker can match.
+    const upperTicker = await createInstrument(db, { ticker: 'ÑANDÚ', name: 'Primero S.A.' });
+    const lowerTicker = await createInstrument(db, { ticker: 'ícaro', name: 'Segundo S.A.' });
+
+    const counts = await withClient(cUrl, async (client) => {
+      const count = async (where: string, text: string) =>
+        (
+          await client.query<{ count: string }>(`SELECT count(*) FROM instruments WHERE ${where}`, [
+            text,
+          ])
+        ).rows[0]?.count;
+      return {
+        // No name matches the queries, under the explicit collation either.
+        names: [
+          await count('(name COLLATE pg_c_utf8) ILIKE $1', '%ñandú%'),
+          await count('(name COLLATE pg_c_utf8) ILIKE $1', '%ÍCARO%'),
+        ],
+        // Control: without pg_c_utf8, this database does not match the ticker's non-ASCII letters.
+        plainTicker: [
+          await count('ticker ILIKE $1', '%ñandú%'),
+          await count('ticker ILIKE $1', '%ÍCARO%'),
+        ],
+      };
+    });
+    expect(counts).toEqual({ names: ['0', '0'], plainTicker: ['0', '0'] });
+
+    // Lowercase query, uppercase ticker; uppercase query, lowercase ticker.
+    expect(ids(await search.search('ñandú'))).toEqual([upperTicker]);
+    expect(ids(await search.search('ÍCARO'))).toEqual([lowerTicker]);
+  });
 });
