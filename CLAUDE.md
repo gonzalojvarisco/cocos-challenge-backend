@@ -12,7 +12,7 @@ This file evolves with the project. Update it as each step is approved.
 
 **Current status:**
 - Phase 1: completed (steps 1.1 to 1.4).
-- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Submit Order: implemented, verified and closed (`docs/specs/submit-order/implementation.md`; `docs/audits/submit-order-review.md`: SO-01 to SO-03 resolved, SO-04 deferred to Phase 3 within PF-02). Current feature: Cancel Order. Specify and Clarify approved (`docs/specs/cancel-order/spec.md`; Q2 and Q24 to Q28 resolved, D46 and D47). Next step: Plan, which needs approval to start.
+- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Submit Order: implemented, verified and closed (`docs/specs/submit-order/implementation.md`; `docs/audits/submit-order-review.md`: SO-01 to SO-03 resolved, SO-04 deferred to Phase 3 within PF-02). Current feature: Cancel Order. Specify and Clarify approved (`docs/specs/cancel-order/spec.md`; Q2 and Q24 to Q28 resolved, D46 and D47). Plan approved (`docs/specs/cancel-order/plan.md`; units 1–3). Next step: Implement, which needs approval to start.
 
 Pending:
 - Cancel Order: its concurrency scenarios CS-04, CS-05, CS-13 and CS-16 (`docs/domain/invariants.md`), and VAL-01 for its endpoint (decided in the spec; not implemented yet).
