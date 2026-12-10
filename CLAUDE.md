@@ -12,14 +12,14 @@ This file evolves with the project. Update it as each step is approved.
 
 **Current status:**
 - Phase 1: completed (steps 1.1 to 1.4).
-- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Current feature: Submit Order. Specification approved after Clarify (`docs/specs/submit-order/spec.md`; D41–D45). Plan approved (`docs/specs/submit-order/plan.md`; ADR 0005 and 0006 updated, ADR 0007 Accepted). Next step: Implement, unit by unit (plan, section 12), which needs approval to start.
+- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Current feature: Submit Order. Specification approved after Clarify (`docs/specs/submit-order/spec.md`; D41–D45). Plan approved (`docs/specs/submit-order/plan.md`; ADR 0005 and 0006 updated, ADR 0007 Accepted). Implemented in units 1–9 (`a67756b` to `c889276`) and documented in unit 10: deviations in plan section 17, evidence in `docs/specs/submit-order/implementation.md`. Next step: Verify, which needs approval to start. The feature is not closed.
 
 Pending:
-- Submit Order implementation: units 1–10 (plan, section 12), checking V1–V9 (plan, section 14) before the code that depends on them.
+- Submit Order Verify: `/engineering-review submit-order`, then the Postman "Submit Order" folder and its run against the local API (README).
 - Q2, resolved in the Clarify step of Cancel Order.
 - Deferred findings of the Foundation review (`docs/audits/foundation-review.md`), each in the step it names.
-- Deferred findings of the Portfolio review (`docs/audits/portfolio-review.md`): PF-01 in order submission (plan, unit 2), PF-02 in Phase 3.
-- Phase 3 tasks in `docs/architecture.md`, section 14: development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use.
+- Deferred findings of the Portfolio review (`docs/audits/portfolio-review.md`): the `marketdata.close` part of PF-01 and PF-02, both in Phase 3.
+- Phase 3 tasks in `docs/architecture.md`, section 14: development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use, instrument search under pool exhaustion (`500`, not `503`), `statement_timeout`.
 - Neon migration in Phase 3 (ADR 0003, "Pre-initialized databases"; Q6).
 
 ## Documents
@@ -34,7 +34,8 @@ Consult each document only when it is relevant to the current task; do not load 
 | `docs/domain/invariants.md` | Financial invariants (`INV-*`) and concurrency and failure scenarios (`CS-*`) | States guarantees only; mechanisms belong to the ADRs and the plans. |
 | `docs/architecture.md` | Layers, source layout, flows and cross-cutting concerns; summarizes the ADRs | Keep it in sync with the ADRs. |
 | `docs/specs/<feature>/spec.md` | Feature specification, including its Clarify outcomes | Created in the Specify step. |
-| `docs/specs/<feature>/plan.md` | Technical plan, with the task breakdown inside it (no separate `tasks.md`) | Created in the Plan step. |
+| `docs/specs/<feature>/plan.md` | Technical plan, with the task breakdown inside it (no separate `tasks.md`) | Created in the Plan step. Deviations approved during Implement are added in their own section, never folded back into the decisions. |
+| `docs/specs/<feature>/implementation.md` | Implementation record: verifications, findings, mutations, evidence and limitations | Only when Implement needs one (Submit Order). |
 | `docs/audits/<review>.md` | Technical reviews: scope, findings with evidence and severity, resolution decisions, status and verification | Single source of each review's findings. Update a finding's status when it is resolved. |
 | `docs/adr/NNNN-<title>.md` | Relevant architectural decisions and significant schema changes, with alternatives and trade-offs | Not required for every migration. |
 | `database/database.sql` | Original schema and seed: the baseline | **Never modify, overwrite or delete.** |
@@ -101,6 +102,7 @@ Pragmatic hexagonal architecture, combining functional programming with selectiv
 - Dependency injection is manual, wired in a single composition root. Do not add a DI container.
 - Apply SOLID where it adds value; do not force patterns.
 - **Financial writes** (order submission, cancellation) go only through `TransactionRunner.runForUser`. It locks the user first, and every read, validation and write shares that transaction (ADR 0005). `TransactionRunner` is an application port; its Drizzle implementation lives in infrastructure.
+- **Transaction lifecycle:** every application transaction (order submission and portfolio reads) runs through `TransactionLifecycle` (`src/infrastructure/persistence/transaction-lifecycle.ts`), which issues `BEGIN`, `COMMIT` and `ROLLBACK` itself and decides whether a connection is reused or discarded. Never use Drizzle's `db.transaction()`. Within those transactions, `503` is answered only when no connection was obtained or, for financial writes, for `55P03`/`40P01` after a confirmed rollback; a commit-phase failure is always `500` (ADR 0005 §6, D45). This classification does not cover instrument search: it runs one statement outside any transaction on the general client, and still answers `500` when the pool is exhausted (Phase 3).
 - **Portfolio reads** run all their queries in one `REPEATABLE READ READ ONLY` transaction, through `ReadTransactionRunner.runReadOnly`. Its repositories exist only inside that transaction; none is bound to the general client (ADR 0005, portfolio plan T1).
 - **Instrument search** is one statement on the general client, through the `InstrumentSearch` port, with the explicit collation `pg_c_utf8` (D40). The use case excludes the cash instrument with `isCashInstrument`.
 - **Account state** is always derived from `orders` in the domain. No materialized balances, positions or reservations (ADR 0004).
