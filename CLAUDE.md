@@ -13,18 +13,15 @@ This file evolves with the project. Update it as each step is approved.
 **Current status:**
 - Phase 1: completed (steps 1.1 to 1.4).
 - Phase 2: completed. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Submit Order: implemented, verified and closed (`docs/specs/submit-order/implementation.md`; `docs/audits/submit-order-review.md`: SO-01 to SO-03 resolved, SO-04 deferred to Phase 3 within PF-02). Cancel Order: implemented, verified and closed (`docs/specs/cancel-order/plan.md`, section 12; `docs/audits/cancel-order-review.md`: no findings above Informational, CN-01 accepted and documented in the spec; VAL-01 resolved).
-- Phase 3 — Hardening & Delivery: in progress (`docs/specs/hardening/plan.md`). Completed: 3.1 Assessment & Planning; 3.2 Hardening (H1 `4df5c5d` and `62b3226`, H2 `b2e7c10`, H3); 3.2b the persistent local stack update (`2eb9c2a`); 3.3 Database & Neon: Neon migrated to `0005` on 2026-12-10 and verified (`docs/audits/neon-inspection.md`); 3.4 Final Verification: `/engineering-review full` and its corrections (`docs/audits/full-review.md`), then the clean clone of the candidate `6054b24` and two Postman runs of 96 tests each (`docs/audits/final-verification.md`); 3.5 Delivery, the preparation: the final README, with V3-01 and V3-03 resolved. Phase 3 is not completed.
-- Next: the push of `main` to `origin`, which needs its own authorization.
+- Phase 3 — Hardening & Delivery: completed (`docs/specs/hardening/plan.md`): 3.1 Assessment & Planning; 3.2 Hardening (H1 `4df5c5d` and `62b3226`, H2 `b2e7c10`, H3); 3.2b the persistent local stack update (`2eb9c2a`); 3.3 Database & Neon: Neon migrated to `0005` on 2026-12-10 and verified (`docs/audits/neon-inspection.md`); 3.4 Final Verification: `/engineering-review full` and its corrections (`docs/audits/full-review.md`), then the clean clone of the candidate `6054b24` and two Postman runs of 96 tests each (`docs/audits/final-verification.md`); 3.5 Delivery: the final README, with V3-01 and V3-03 resolved, and `main` published on GitHub on 2026-12-10, in a public repository.
+- The project is technically finished and published. The technically verified state is the candidate `6054b24`; every later commit changes documentation only.
+- No implementation or verification task is pending. Any new work needs its own authorization.
 
-Pending (`docs/specs/hardening/plan.md`, section 7):
-- **3.5:**
-  - the push;
-  - the repository on GitHub, accessible to the evaluators;
-  - this file with Phase 3 completed, after the push.
+Kept until a later decision: both backups (the persistent stack and Neon), their checksums, the `:pre-hardening` image tags and the persistent local stack.
 
 In the persistent local stack, orders 12 to 17 and their identities come from an accidental Postman run. They are accepted and kept (OD-01, `docs/audits/final-verification.md`), so do not assume that database holds the seed only.
 
-Connecting to Neon, migrating persistent data and the push each need their own authorization (plan, section 1). Keep both backups (the persistent stack and Neon), their checksums and the `:pre-hardening` image tags until the end of the project.
+Connecting to Neon, migrating persistent data and the push each need their own authorization (plan, section 1).
 
 ## Documents
 
