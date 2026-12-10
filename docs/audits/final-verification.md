@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-10
 - **Candidate:** `6054b24f4269eec63ca4caabe2a30b0bfd581512` on `main`.
-- **Status:** V3 and V4 approved (2026-12-10). Every criterion passed. V3-01 and V3-03 are open, approved for resolution in step 3.5. V3-02 is an accepted observation. OD-01 is an operational deviation, accepted with no remediation required.
+- **Status:** V3 and V4 approved (2026-12-10). Every criterion passed. V3-02 is an accepted observation. OD-01 is an operational deviation, accepted with no remediation required. Update of 2026-12-10 (step 3.5): V3-01 and V3-03 resolved in the README, documentation only.
 
 This document is the single source of the evidence of the final verification: step 3.4 of the [hardening plan](../specs/hardening/plan.md), section 6.2. V3 covers the clean clone, the automated verification, Docker and the production artifact. V4 covers the manual Postman run. The engineering review that preceded them (V1, and its corrections in V2) is recorded in [full-review.md](full-review.md). Other documents point here instead of repeating this evidence.
 
@@ -78,9 +78,9 @@ This document is the single source of the evidence of the final verification: st
 
 | Id | Severity | Finding | Decision | Status |
 |---|---|---|---|---|
-| V3-01 | Low | **README, the commands that run the API and the migrator against Neon.** They use `cocos-challenge-backend-api:latest` and `cocos-challenge-backend-migrate:latest` (the migrator's full command is in [neon-inspection.md](neon-inspection.md), "Procedure as executed"). Compose sets no `image:` for these services, so the name comes from the Compose project, which is the clone's directory name: a clone in another directory builds other names, and the commands fail. Confirmed by inspection (`docker compose config`), not run, because running it connects to Neon. | Document a build with an explicit image name, independent of the directory. Dockerfile and Compose unchanged. The evidence record stays as executed | Open: step 3.5 |
+| V3-01 | Low | **README, the commands that run the API and the migrator against Neon.** They use `cocos-challenge-backend-api:latest` and `cocos-challenge-backend-migrate:latest` (the migrator's full command is in [neon-inspection.md](neon-inspection.md), "Procedure as executed"). Compose sets no `image:` for these services, so the name comes from the Compose project, which is the clone's directory name: a clone in another directory builds other names, and the commands fail. Confirmed by inspection (`docker compose config`), not run, because running it connects to Neon. | Document a build with an explicit image name, independent of the directory. Dockerfile and Compose unchanged. The evidence record stays as executed | Resolved (3.5): the README builds `cocos-challenge-backend:local` with `docker build`, the same final stage with no build arguments, and uses it in both commands |
 | V3-02 | Informational | npm 11.21.3 warns that the install scripts of 5 development packages (`esbuild` in three versions, `protobufjs`, `ssh2`) are not covered by `allowScripts`. Every exit code was 0, and the tools that depend on them work | No change to `allowScripts` or the dependencies | Accepted observation |
-| V3-03 | Informational | The README records the last Postman run as 92 tests; the collection now has 96 | Update the README with the effective results of V4 | Open: step 3.5 |
+| V3-03 | Informational | The README records the last Postman run as 92 tests; the collection now has 96 | Update the README with the effective results of V4 | Resolved (3.5): the README records the verified results of the candidate, including 96 tests per run and 192 of 192 |
 
 ## V4 — Postman
 

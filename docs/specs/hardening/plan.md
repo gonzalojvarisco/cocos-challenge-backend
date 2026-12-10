@@ -1,6 +1,6 @@
 # Phase 3, Hardening & Delivery — Assessment and plan
 
-- **Status:** Approved (2026-12-10). Steps 3.1 (Assessment & Planning), 3.2 (Hardening: H1, H2, H3), 3.2b (persistent local stack), 3.3 (Database & Neon) and 3.4 (Final Verification) completed. Step 3.5 (Delivery) not started. Phase 3 is not completed.
+- **Status:** Approved (2026-12-10). Steps 3.1 (Assessment & Planning), 3.2 (Hardening: H1, H2, H3), 3.2b (persistent local stack), 3.3 (Database & Neon) and 3.4 (Final Verification) completed. Step 3.5 (Delivery): the preparation is completed; the push is pending. Phase 3 is not completed.
 - **Baseline:** commit `131c83b` (Phase 2 completed).
 - **Scope:** the open items left by Phases 1 and 2, the Neon migration, the final verification and the delivery. Findings are referenced by id and not restated: each one stays recorded in its audit ([docs/audits/](../../audits/)), in [architecture.md](../../architecture.md), section 14, or in [ADR 0003](../../adr/0003-persistence-and-migrations.md).
 
@@ -290,11 +290,11 @@ Its report follows the skill: it is approved before its findings are recorded in
 - **README:** records only results actually verified, with their date.
 ## 7. Delivery (3.5)
 
-- [ ] README final: running with Compose, locally and without Node; tests; endpoints; Postman; decisions; known limitations; the Neon status; the verified environment.
-- [ ] Audits, architecture.md sections 14 and 16, and the ADRs with their final statuses.
-- [ ] CLAUDE.md with Phase 3 completed, in a separate commit, with its diff shown first.
-- [ ] `git status` clean, Conventional Commits, `git diff --check` clean.
-- [ ] Neon migrated and documented, or documented as not migrated.
+- [x] README final: running with Compose, locally and without Node; tests; endpoints; Postman; decisions; known limitations; the Neon status; the verified environment.
+- [x] Audits, architecture.md sections 14 and 16, and the ADRs with their final statuses.
+- [ ] CLAUDE.md with Phase 3 completed, in a separate commit, with its diff shown first. Updated to "delivery prepared" in the preparation; "completed" after the push.
+- [ ] `git status` clean, Conventional Commits, `git diff --check` clean. Checked with the commits of the preparation.
+- [x] Neon migrated and documented, or documented as not migrated.
 - [ ] The push of `main` to `origin`, only with explicit authorization. No version tag.
 - [ ] The repository on GitHub accessible to the evaluators.
 
@@ -648,6 +648,34 @@ The evidence of V3 and V4 is recorded once, in [final-verification.md](../../aud
 **Still pending, 3.5:**
 - the final README, including V3-01 and V3-03;
 - the delivery and the push.
+
+### 3.5 — Delivery preparation (2026-12-10)
+
+Documentation only, on top of the verified candidate `6054b24`. No code, test, dependency, lockfile, migration, Dockerfile, Compose file or Postman file changed.
+
+**Assessment items:**
+
+| Item | Status |
+|---|---|
+| E-01 Final README | Resolved. The README is organized for the evaluator. It distinguishes the three endpoints the challenge requires from the cancellation extension (D12), and records the verified results of the candidate |
+| E-02 Neon migration | Resolved in 3.3 |
+| E-03 Final verification | Resolved in 3.4 ([final-verification.md](../../audits/final-verification.md)) |
+| E-04 Status of every open item | Resolved: V3-01 and V3-03 resolved, V3-02 an accepted observation; the plan, architecture.md and CLAUDE.md updated |
+| E-05 Push | Pending: needs its own authorization |
+
+**Findings resolved:**
+- **V3-01:** the README builds one image with an explicit name, `docker build -t cocos-challenge-backend:local .`, and uses it to run both the API and the migrator against Neon.
+  - The image is the same one Compose builds: the same Dockerfile, its final stage, with no build arguments. Checked by inspection.
+  - The migrator's explicit command, `PGOPTIONS`, the mapping of the connection variables inside the container, the localhost-only port, the TLS settings and the warning about writes to Neon are kept.
+  - The commands as executed in 3.3 stay in [neon-inspection.md](../../audits/neon-inspection.md).
+- **V3-03:** the README records the verified results of the candidate, with 96 Postman tests per run and 192 of 192.
+
+**Not run again:** `npm run verify`, Postman, the image build and the audits, because every change is documentation only.
+
+**Still pending, 3.5:**
+- the push of `main` to `origin`, with its own authorization;
+- the repository on GitHub, accessible to the evaluators;
+- CLAUDE.md with Phase 3 completed, after the push.
 
 ## 10. Deviations approved during implementation
 
