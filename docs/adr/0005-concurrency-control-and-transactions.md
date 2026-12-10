@@ -128,7 +128,7 @@ A **confirmed rollback** is a `ROLLBACK` that resolved without error, with the t
 
 **Bounded waits (finding PERS-02):** the pool sets two values from the configuration.
 - `connectionTimeoutMillis` from `DB_CONNECTION_TIMEOUT_MS`, default 5000.
-- `idle_in_transaction_session_timeout` from `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS`, default 10000. The server ends a session left idle inside a transaction, which releases its locks.
+- `idle_in_transaction_session_timeout` from `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS`, default 10000. The server ends a session left idle inside a transaction, which releases its locks. **Update (Phase 3, 2026-12-10):** Neon ignores this startup parameter, pooled or direct, and keeps its own 5 minutes. Accepted as limitation N4 ([neon-inspection.md](../audits/neon-inspection.md)); the code is unchanged.
 
 **Explicit isolation:** `BEGIN ISOLATION LEVEL READ COMMITTED` is written out even though it is PostgreSQL's default, so that a different `default_transaction_isolation` on the server cannot change it.
 

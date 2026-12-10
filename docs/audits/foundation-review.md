@@ -101,6 +101,12 @@ The role separation is not implemented, and no privilege is changed in PostgreSQ
 **Local and Neon differ:**
 - **Local (Compose):** both services use the superuser of the image, with development credentials, on ports bound to `127.0.0.1`. Separating the roles would need an initialization script, which runs only on an empty volume, two connection strings, and the same grants in the test setup. The benefit is defense in depth on a local database.
 - **Neon:** the provided role is not a superuser, but it owns the tables, so it is not least privilege either ([neon-inspection.md](neon-inspection.md)). A separate role would have to be created outside the migrations, through the Neon console or API (Q6), with its password kept outside the repository. Grants in a migration would fail wherever the role does not exist.
+  - **Update (2026-12-10, step 3.3).** The effective privileges are broader than ownership of the tables ([neon-inspection.md](neon-inspection.md), "Effective privileges of the role"):
+    - the role is a member of `neon_superuser`;
+    - it has `CREATEROLE`, `CREATEDB`, `REPLICATION` and `BYPASSRLS`;
+    - it owns the database, the schema `public` (through `pg_database_owner`), the tables and the sequences, and owns the objects created by the migrations.
+
+    The API and the migrator both use it. There is no console (Q6), so a separate application role could only be created through SQL by this role. That is not done: the limitation stays accepted, and no privilege was changed.
 
 ### Reviewed without findings
 

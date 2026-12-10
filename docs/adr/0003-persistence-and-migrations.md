@@ -1,6 +1,6 @@
 # ADR 0003 — Persistence and migrations
 
-- **Status:** Accepted (2026-12-07). The procedure was verified in practice in step 1.4; see the checklist. Amended (2026-12-08): empty and pre-initialized databases follow different paths (procedure step 4, and "Pre-initialized databases"). Amended (2026-12-08): development and tests move to PostgreSQL 18, the version of the provided Neon database (finding N1); see "Re-verification on PostgreSQL 18".
+- **Status:** Accepted (2026-12-07). The procedure was verified in practice in step 1.4; see the checklist. Amended (2026-12-08): empty and pre-initialized databases follow different paths (procedure step 4, and "Pre-initialized databases"). Amended (2026-12-08): development and tests move to PostgreSQL 18, the version of the provided Neon database (finding N1); see "Re-verification on PostgreSQL 18". Updated on 2026-12-10 (Phase 3): the provided Neon database was migrated following this procedure; see "Resolution (Phase 3)". The decisions are unchanged.
 - **Date:** 2026-12-07
 - **Related:** NFR-8, DB6, A7, Q6, CLAUDE.md (immutable files)
 
@@ -126,6 +126,29 @@ On a database built only from `database.sql`, the history is empty: the migrator
 8. Document the final procedure in the README.
 
 Until then, nothing connects to Neon and no migration runs on it.
+
+### Resolution (Phase 3, 2026-12-10)
+
+The procedure above was followed in step 3.3 of the [hardening plan](../specs/hardening/plan.md). The evidence is recorded once, in [neon-inspection.md](../audits/neon-inspection.md), "Phase 3: backup, rehearsals and migration".
+
+**Procedure steps:**
+- **Steps 1 and 7, connections:** `.env.neon` holds the pooled `NEON_DATABASE_URL`, used by the API, and a direct `MIGRATION_DATABASE_URL`, used by the migrator and the backup (N2).
+- **Step 2:** Q6 resolved. There is no console access, so branches and restore points were not used.
+- **Steps 3 and 6:** inspections immediately before and after migrating.
+- **Step 4:** a `pg_dump` backup. Recovery was rehearsed on disposable local copies, never against Neon.
+- **Step 5:** only the migrator ran, never `database.sql`, applying `0000` to `0005`.
+- **Step 7:** the API was verified against Neon with Portfolio and Search, read-only, through the pooled connection. Order submission and cancellation were verified only on a restored local copy.
+- **Step 8:** the README records the result and links to the evidence.
+
+**Risks (2026-12-10):**
+- **R1:** respected.
+- **R2 to R4:** not observed immediately before migrating: no history, no data violation, no drift.
+- **R5:** the privileges were sufficient, and the migration succeeded.
+- **R6:** A7 confirmed by Cocos, with a backup and a rehearsed recovery.
+- **R7:**
+  - the server version matches;
+  - the migrator used a direct connection, with `lock_timeout` set through `PGOPTIONS`;
+  - one startup parameter of the API is ignored by Neon: N4, an accepted limitation.
 
 ## Consequences
 

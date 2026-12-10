@@ -347,7 +347,7 @@ These decisions come from the Clarify step of the order-submission feature ([spe
 | A4 | Historical `FILLED` LIMIT orders are accepted as valid history, even though new LIMIT orders are always created as `NEW` (see DB2). | Approved (2026-12-06) |
 | A5 | The inconsistencies between the statement and the base schema are recorded here, not fixed in the statement (see section 3). | Approved (2026-12-06) |
 | A6 | See the formulas below. | Approved (2026-12-06) |
-| A7 | The Neon PostgreSQL instance provided by Cocos, already initialized with `database.sql`, is assigned to this candidate for solving the challenge. Its exclusivity is not explicitly confirmed. | Approved (2026-12-08) |
+| A7 | The Neon PostgreSQL instance provided by Cocos, already initialized with `database.sql`, is assigned to this candidate for solving the challenge. Its exclusivity is not explicitly confirmed. | Approved (2026-12-08). **Confirmed (2026-12-10):** Cocos confirmed that the instance is assigned exclusively to the candidate. |
 
 **A6 formulas.** They are derived from "utilizar todos los movimientos pertinentes que hay en la tabla `orders`, utilizando la columna `size`":
 - **Cash balance** = Σ `FILLED` `CASH_IN` size − Σ `FILLED` `CASH_OUT` size − Σ `FILLED` BUY (size × price) + Σ `FILLED` SELL (size × price).
@@ -356,7 +356,7 @@ These decisions come from the Clarify step of the order-submission feature ([spe
 
 **A7 versus the statement.** Two different things:
 - **Stated in [challenge.md](challenge.md)** ("Base de datos"): the provided database is a working model, and the candidate may modify, add or adjust tables when the changes are justified in the documentation. This permission is explicit, and it covers the migrations of ADR 0006.
-- **Assumed (A7):** the provided instance is for this candidate only. The statement does not say so. Because of that, migrations reach it only after a read-only inspection and a backup, and not before Phase 3 (ADR 0003, "Pre-initialized databases").
+- **Assumed (A7):** the provided instance is for this candidate only. The statement does not say so. Because of that, migrations reach it only after a read-only inspection and a backup, and not before Phase 3 (ADR 0003, "Pre-initialized databases"). Confirmed by Cocos on 2026-12-10, before the migration ([neon-inspection.md](audits/neon-inspection.md)).
 
 ## 3. Inconsistencies in the challenge statement
 
@@ -399,7 +399,7 @@ These do not block the requirements. Each is decided in the Clarify step of the 
 | Q3 | Input limits: limit prices or amounts with more than 2 decimals, and quantities, prices or amounts outside the storable ranges (DB8, DB9). Constraints from step 1.3: PostgreSQL silently rounds excess decimals in `NUMERIC(10, 2)`, so values must never reach persistence unvalidated (ADR 0006). Conversion to JSON numbers is verified value by value. 15 significant digits is the conservative reference limit (ADR 0002). | **Resolved (2026-12-09): D42.** |
 | Q4 | Latest `marketdata` row with a NULL `close`: is there no price, or is the latest non-null `close` used? | **Resolved (2026-12-07): D33.** |
 | Q5 | HALF_UP for negative values: are ties rounded away from zero? | **Resolved (2026-12-07): D34.** |
-| Q6 | Neon console access for the provided instance (A7): is it available, and does it allow creating branches or restore points? Pending confirmation. | Resolve before migrating Neon in Phase 3. It decides the backup and recovery strategy (ADR 0003). |
+| Q6 | Neon console access for the provided instance (A7): is it available, and does it allow creating branches or restore points? Pending confirmation. | **Resolved (2026-12-10):** no console access, only the connection string, so no branches, snapshots or point-in-time restore. Backup with `pg_dump`; recovery rehearsed on local copies ([neon-inspection.md](audits/neon-inspection.md)). |
 | Q7 | Portfolio: endpoint path. | **Resolved (2026-12-08):** `GET /users/{userId}/portfolio` (portfolio spec). |
 | Q8 | Portfolio: response fields beyond the statement. | **Resolved (2026-12-08):** adds `cashBalance` and `reservedCash`; no average cost or available quantity per position (portfolio spec). |
 | Q9 | Portfolio: is the cash instrument listed among the positions? | **Resolved (2026-12-08): D39.** |

@@ -1,6 +1,6 @@
 # Phase 3, Hardening & Delivery — Assessment and plan
 
-- **Status:** Approved (2026-12-10). Steps 3.1 (Assessment & Planning), 3.2 (Hardening: H1, H2, H3) and 3.2b (persistent local stack) completed. Steps 3.3 (Database & Neon), 3.4 (Final Verification) and 3.5 (Delivery) not started. Phase 3 is not completed.
+- **Status:** Approved (2026-12-10). Steps 3.1 (Assessment & Planning), 3.2 (Hardening: H1, H2, H3), 3.2b (persistent local stack) and 3.3 (Database & Neon) completed. Steps 3.4 (Final Verification) and 3.5 (Delivery) not started. Phase 3 is not completed.
 - **Baseline:** commit `131c83b` (Phase 2 completed).
 - **Scope:** the open items left by Phases 1 and 2, the Neon migration, the final verification and the delivery. Findings are referenced by id and not restated: each one stays recorded in its audit ([docs/audits/](../../audits/)), in [architecture.md](../../architecture.md), section 14, or in [ADR 0003](../../adr/0003-persistence-and-migrations.md).
 
@@ -189,11 +189,11 @@ This is the `cocos-challenge-backend` project, with the `postgres-data` volume a
 
 | Id | Question | Status |
 |---|---|---|
-| Q6 | Console access to the Neon project; whether branches and point-in-time restore are available | Pending |
-| A7 | That no other application uses the database | Pending confirmation (approved as an assumption) |
-| N2 | The migrator uses a direct connection, not the pooler | Approved in principle. The variable is still pending: the user adds it to `.env.neon`, for example `MIGRATION_DATABASE_URL`, unversioned |
-| N3 | The API passes `idle_in_transaction_session_timeout` as a startup parameter (`database.ts`); the Neon pooler might reject it | Pending; verified on a branch, or in the read-only API check |
-| Backup | Branch or point-in-time restore, or `pg_dump` | Pending; decided after Q6 |
+| Q6 | Console access to the Neon project; whether branches and point-in-time restore are available | **Resolved (2026-12-10):** no console access, only the connection string. No branches, snapshots or point-in-time restore |
+| A7 | That no other application uses the database | **Confirmed (2026-12-10)** by Cocos: the instance is assigned exclusively to the candidate |
+| N2 | The migrator uses a direct connection, not the pooler | **Resolved (2026-12-10):** `MIGRATION_DATABASE_URL` in `.env.neon`, unversioned; verified, then used by the migrator |
+| N3 | The API passes `idle_in_transaction_session_timeout` as a startup parameter (`database.ts`); the Neon pooler might reject it | **Verified (2026-12-10):** not rejected, but ignored, pooled and direct. Accepted limitation, recorded as **N4** in [neon-inspection.md](../../audits/neon-inspection.md), where N3 was already taken |
+| Backup | Branch or point-in-time restore, or `pg_dump` | **Decided (2026-12-10):** `pg_dump`, custom format, through the direct connection; recovery rehearsed on disposable local copies |
 
 ### 5.2 Handling of credentials
 
@@ -574,6 +574,59 @@ Historical decisions and records are kept; resolutions are added as notes or sta
   - the final re-evaluation of dependencies.
 - **3.5:** the delivery and the push.
 
+### 3.3 — Database & Neon (2026-12-10)
+
+The Neon database was migrated to `0005` and verified. The evidence is recorded once, in [neon-inspection.md](../../audits/neon-inspection.md), "Phase 3: backup, rehearsals and migration". It covers the read-only inspection, the backup, the local rehearsals, the migration and the API check.
+
+**Outcome:**
+- **Preconditions:**
+  - Q6 resolved with no console;
+  - A7 confirmed by Cocos;
+  - N2 verified and used;
+  - N3 of section 5.1 recorded as N4, an accepted limitation.
+- **Backup:** `pg_dump`, custom format, 14,497 bytes, with its SHA-256 beside it. Kept outside the repository until the end of the project.
+- **Rehearsals,** on two disposable local copies:
+  - the migration;
+  - the four endpoints, 15 checks;
+  - a failed migration with a confirmed rollback, and its re-run;
+  - the DDL revert and its guard;
+  - the restore from the backup.
+- **Migration** (M0 to M4):
+  - six migrations applied, with 38 constraints and 9 indexes identical to the rehearsal's;
+  - original content, sequences, privileges and ownership unchanged;
+  - `order_submissions` empty;
+  - Portfolio and Search passed 10 checks through the pooled connection, with no write.
+- **Not done against Neon:**
+  - order submission and cancellation; they were verified only on the local copy;
+  - any recovery procedure.
+
+**Documentation updated:**
+- [neon-inspection.md](../../audits/neon-inspection.md): the evidence, and findings N2 to N4;
+- ADR 0003, resolution;
+- ADR 0005, a note on N4;
+- assumptions.md: Q6 and A7;
+- foundation-review.md: the SEC-02 Neon privileges;
+- architecture.md: the status line, and sections 6, 11 and 16;
+- the README: the Neon section, the known limitations and the configuration;
+- CLAUDE.md, in its own commit.
+
+**Not run again:** `npm run verify` and Postman. No code changed.
+
+**Still pending:**
+- **3.4:**
+  - `/engineering-review full`;
+  - the final verification;
+  - the manual Postman run: 96 tests expected per run, not yet verified;
+  - the re-evaluation of dependencies, including an explicit `sslmode=verify-full` for the Neon connection strings.
+- **3.5:** the delivery and the push.
+
 ## 10. Deviations approved during implementation
 
-None.
+Step 3.3 (section 5.3), each approved before it was applied:
+- **No branch path (step 4).** Q6: no console. Order submission and cancellation were verified on a restored and migrated local copy, not on a Neon branch.
+- **Recovery (step 3).** The restore was rehearsed into disposable local copies only, as section 5.3 provides for the case without branches. Added to the plan:
+  - a DDL revert (level 1), with a guard against new data;
+  - a restore from the backup (level 2);
+  - a failed migration with a confirmed rollback, and its re-run.
+- **`lock_timeout` for the migrator (step 5).** `PGOPTIONS='-c lock_timeout=5s'` in the migrator's container, verified effective on the direct connection before the migration. No code or Neon setting changed.
+- **N3 (section 5.1).** It was not rejected, as feared, but ignored. Accepted as limitation N4. The API keeps the pooled connection, and neither option of "If N3 fails" was applied.

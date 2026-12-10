@@ -265,6 +265,26 @@ The collection was verified manually in Postman, not with Newman, using the `Loc
   - Read-only queries afterwards found the expected 25 orders and 14 submission identities: the 11 orders of the seed with their original side, type and status, and 6 new orders per run plus 2 from a preliminary check. Each cancelled order is `CANCELLED` and its identity still records `NEW`. The second user of the seed has no orders or identities.
   - The stack was removed afterwards.
 
+## Neon database
+
+The PostgreSQL 18.7 database on Neon provided by the challenge was migrated on 2026-12-10, from the `database.sql` baseline to migration `0005`. The original data, sequences, privileges and ownership are unchanged, and `order_submissions` is empty. The evidence is in [docs/audits/neon-inspection.md](docs/audits/neon-inspection.md).
+
+- **Connections:** two connection strings, kept only in `.env.neon`, which is never committed and is passed explicitly with `--env-file`.
+  - `NEON_DATABASE_URL` is Neon's pooled connection, for the API.
+  - `MIGRATION_DATABASE_URL` is a direct connection, for the migrator, backups and administrative inspections.
+- **Migrator:** run outside Compose with its explicit command, `node --enable-source-maps dist/migrate.js`, and with `PGOPTIONS='-c lock_timeout=5s'`. The full command is in the evidence record.
+- **Before the migration:**
+  - a read-only inspection;
+  - a `pg_dump` backup, kept outside the repository;
+  - rehearsals on disposable local copies: the migration, a failed migration, a DDL revert and a restore from the backup.
+
+  No recovery was run against Neon.
+- **Verified against Neon:**
+  - Portfolio and Search, read-only, through the pooled connection: 10 checks passed;
+  - no order was submitted or cancelled on Neon.
+
+  The four endpoints, writes included, were verified on a restored and migrated local copy of Neon (15 checks).
+
 ## Known limitations
 
 Accepted, with the reasons in the linked records:
@@ -277,6 +297,7 @@ Accepted, with the reasons in the linked records:
 - **Cancellation `datetime`:** millisecond resolution, while PostgreSQL stores microseconds (CN-01, [cancel-order spec](docs/specs/cancel-order/spec.md), section 4).
 - **`Cache-Control: no-store`** covers every response handled by Express. Requests that Node's HTTP parser refuses before Express get its own `400` ([hardening plan](docs/specs/hardening/plan.md), section 9, H1).
 - **Dependencies:** 11 moderate advisories in development dependencies only, and type declarations in the production image, with no executable code ([docs/architecture.md](docs/architecture.md), section 14).
+- **Idle transactions on Neon:** Neon ignores the API's `idle_in_transaction_session_timeout`, so `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` has no effect there, and Neon's 5 minutes apply (N4, [docs/audits/neon-inspection.md](docs/audits/neon-inspection.md)).
 
 ## Configuration
 
@@ -290,7 +311,7 @@ Environment variables, validated at startup. `.env.example` lists them with loca
 | `DB_POOL_MAX` | `10` | Maximum connections in the pool |
 | `DB_LOCK_TIMEOUT_MS` | `5000` | Longest wait for a user's lock in an order transaction, in ms; beyond it, `503` |
 | `DB_CONNECTION_TIMEOUT_MS` | `5000` | Longest wait for a pooled connection, in ms; beyond it, `503` (instrument search: `500`) |
-| `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | `10000` | The server ends a session left idle inside a transaction after this many ms, releasing its locks |
+| `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | `10000` | The server ends a session left idle inside a transaction after this many ms, releasing its locks. No effect on Neon (N4) |
 | `LOG_LEVEL` | `info` | pino log level |
 
 The three timeouts accept 1 to 2147483647 ms.
