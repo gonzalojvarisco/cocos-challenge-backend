@@ -76,6 +76,11 @@
                   "pm.test('partialValuation is true when a position has no price (D6)', () => {",
                   "  const unpriced = body.positions.some((position) => position.marketValue === null);",
                   "  pm.expect(body.partialValuation).to.eql(unpriced);",
+                  "});",
+                  "",
+                  "pm.test('response is not cacheable (PF-02)', () => {",
+                  "  pm.expect(pm.response.headers.get('Cache-Control')).to.eql('no-store');",
+                  "  pm.expect(pm.response.headers.has('ETag'), 'ETag header').to.be.false;",
                   "});"
                 ]
               }
@@ -282,6 +287,11 @@
                   "      `instrument ${instrument.id}`,",
                   "    ).to.be.true;",
                   "  });",
+                  "});",
+                  "",
+                  "pm.test('response is not cacheable (PF-02)', () => {",
+                  "  pm.expect(pm.response.headers.get('Cache-Control')).to.eql('no-store');",
+                  "  pm.expect(pm.response.headers.has('ETag'), 'ETag header').to.be.false;",
                   "});"
                 ]
               }
@@ -446,7 +456,12 @@
                   "if (pm.response.code === 201) {",
                   "  pm.collectionVariables.set('marketBuyKey', pm.collectionVariables.get('orderKey'));",
                   "  pm.collectionVariables.set('marketBuyResponse', pm.response.text());",
-                  "}"
+                  "}",
+                  "",
+                  "pm.test('response is not cacheable (PF-02)', () => {",
+                  "  pm.expect(pm.response.headers.get('Cache-Control')).to.eql('no-store');",
+                  "  pm.expect(pm.response.headers.has('ETag'), 'ETag header').to.be.false;",
+                  "});"
                 ]
               }
             }
@@ -1232,6 +1247,11 @@
                   "  for (const field of ['id', 'userId', 'instrumentId', 'side', 'type', 'quantity', 'price', 'datetime']) {",
                   "    pm.expect(order[field], field).to.eql(original[field]);",
                   "  }",
+                  "});",
+                  "",
+                  "pm.test('response is not cacheable (PF-02)', () => {",
+                  "  pm.expect(pm.response.headers.get('Cache-Control')).to.eql('no-store');",
+                  "  pm.expect(pm.response.headers.has('ETag'), 'ETag header').to.be.false;",
                   "});"
                 ]
               }

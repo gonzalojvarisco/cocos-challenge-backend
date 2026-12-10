@@ -193,6 +193,8 @@ ADR 0002 (Accepted). In short:
 
 **Error response format: RFC 9457 Problem Details** (`application/problem+json`). Approved. It carries `type`, `title`, `status` and `detail`, plus extensions such as `code` and `errors`. The final status codes and bodies are fixed in each feature spec.
 
+**Caching (PF-02).** Every response, success or error, carries `Cache-Control: no-store` and no `ETag`. The middleware that sets the header runs before the JSON parser, so its errors carry it as well.
+
 ## 9. Logging
 
 ADR 0008 (Accepted). In short:

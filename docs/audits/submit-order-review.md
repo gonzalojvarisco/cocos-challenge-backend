@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-09
 - **Reviewed state:** `main` at `648278a`, with a clean working tree. Submit Order commits: `6dbd460`, `7e44354` (plan), `a67756b`, `6c14338`, `9809c4c`, `295077f`, `0f47bb1`, `9036c10`, `0be5e14`, `ac93a3d`, `c889276` (units 1–9), `c745815`, `648278a` (unit 10).
-- **Status:** Report approved. No blocking findings. SO-01, SO-02 and SO-03 resolved during Verify, with tests only (`65ae0f4`); SO-04 deferred to Phase 3 with PF-02. No confirmed defect in production code. Update of 2026-12-10: the Postman folder ran (`a0b7bd1`), and the feature is closed.
+- **Status:** Report approved. No blocking findings. SO-01, SO-02 and SO-03 resolved during Verify, with tests only (`65ae0f4`); SO-04 deferred to Phase 3 with PF-02. No confirmed defect in production code. Update of 2026-12-10: the Postman folder ran (`a0b7bd1`), and the feature is closed. Later update of 2026-12-10: SO-04 resolved with PF-02 in Phase 3 ([hardening plan, unit H1](../specs/hardening/plan.md)).
 
 This document is the single source of the review's findings. Other documents point here instead of repeating them. A finding's status is updated here when it is resolved.
 
@@ -29,7 +29,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 | SO-01 | No test asserts that `503` responses carry no `Retry-After` | Testing | Low | During Verify: tests only | Resolved in `65ae0f4` |
 | SO-02 | No regression test for a MARKET order whose latest `close` is `NaN` | Testing | Low | During Verify: tests only, linked to PF-01 (`marketdata.close`); reevaluated when the Phase 3 constraint is added | Resolved in `65ae0f4` |
 | SO-03 | Some acceptance criteria ids are missing from the test names | Testing, traceability | Informational | During Verify: test titles only | Resolved in `65ae0f4` |
-| SO-04 | The scope of PF-02 now includes the order responses | Security (OWASP API8) | Informational | Phase 3, as an extension of PF-02 | Deferred |
+| SO-04 | The scope of PF-02 now includes the order responses | Security (OWASP API8) | Informational | Phase 3, as an extension of PF-02 | Resolved with PF-02 (hardening plan, unit H1) |
 
 ### SO-01 — No test asserts the absence of `Retry-After`
 
@@ -92,6 +92,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 - **Impact:** low. Responses to `POST` are not stored by shared caches by default, there is no authentication, and the service is published on `127.0.0.1` only. Not a new finding: it widens the scope of the PF-02 decision.
 - **Recommended correction:** the PF-02 decision (`Cache-Control: no-store` and whether to keep `etag`) covers the order responses too.
 - **Decision:** Deferred to Phase 3, as an extension of the scope of PF-02, recorded in [portfolio-review.md](portfolio-review.md).
+- **Resolution (Phase 3, hardening plan, unit H1):** resolved with PF-02; the order submission responses carry `Cache-Control: no-store` and no `ETag`, whatever their status. Recorded in [portfolio-review.md](portfolio-review.md), PF-02.
 
 ## Earlier findings that apply
 
