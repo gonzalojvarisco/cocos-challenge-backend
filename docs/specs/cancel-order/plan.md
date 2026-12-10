@@ -1,0 +1,309 @@
+# Cancel Order — Technical plan
+
+- **Status:** Approved (2026-12-10), including P1–P9 and the precisions CP-01 to CP-04. Next step: Implement, which needs approval to start.
+- **Baseline:** commit `78d6c15`; [spec.md](spec.md) (Approved; section 4 refined by P1).
+- **Scope:** how the approved specification is built. Rules are referenced by id (`D#`, `A#`, `INV-*`, `CS-*`, `AC-*`) and not restated.
+
+This plan follows the [order-submission plan](../submit-order/plan.md) and reuses what it built. It separates three kinds of statements:
+- **Decided:** approved technical decisions (sections 2–7).
+- **Verify in Implement:** facts about library behavior that the design relies on (section 9). If one does not hold, the affected decision returns for approval before any workaround.
+- **Limitations:** accepted, documented consequences (section 11).
+
+## 1. Summary
+
+- One use case, `CancelOrder`, runs in one transaction under the user's lock through the existing `TransactionRunner.runForUser`. The runner, `TransactionLifecycle` and their failure classification do not change (ADR 0005 §6, D45).
+- Under the lock, the order is read by its id and the user, classified, and then changed by a conditional `UPDATE`. The result is checked before the `COMMIT`.
+- No `Order` entity, no new dependency, table, migration or idempotency storage. `order_submissions` is never read or written.
+- Three implementation units: domain, application and persistence; HTTP and wiring; concurrency and failures.
+
+## 2. Technical decisions
+
+### P1. Presence of a body
+
+The global JSON parser (`express.json`, body-parser 2.4.0) cannot tell the cases apart:
+- with `Content-Type: application/json` and `Content-Length: 0`, it sets `req.body` to `{}`, exactly as for the content `{}`;
+- with any other `Content-Type`, or none, it does not read the body, and `req.body` stays `undefined` whatever the content.
+
+So the presence of a body is decided from the message framing headers, never from `req.body` (spec, section 4):
+
+| Request | Result |
+|---|---|
+| Neither `Transfer-Encoding` nor `Content-Length` | Valid |
+| `Content-Length: 0` | Valid |
+| `Content-Length` greater than 0, whatever the content and its `Content-Type` | `400 validation-failed` on `body` |
+| `Transfer-Encoding`, whatever its content, even an empty one | `400 validation-failed` on `body` |
+
+- `hasRequestContent(headers)` is `true` when `transfer-encoding` is present, or when `content-length` is present and `Number(value) > 0`. Node's HTTP parser refuses a malformed or conflicting `Content-Length` before the application (V2).
+- `Transfer-Encoding` is refused because its content is not known without reading the stream, not because it implies content.
+- The global parser runs first and is not changed: its errors (`413`, `415 unsupported-encoding`, `400 malformed-json`) keep their precedence. They only occur with a JSON `Content-Type`. A non-JSON body is never parsed, so a large one is a `400` on `body`, not a `413`.
+- The route does not use `requireJsonMediaType`: the endpoint takes no media type.
+
+### P2. Persistence port
+
+A new port, `OrderCancellationRepository`, with two operations, both bound to the transaction:
+- `findOwned(userId, orderId)`: the order with that id **and** that user, or `null`. An order of another user is `null`, like an unknown one (D46).
+- `cancel(userId, orderId)`: the conditional update of P4; the updated order, or `null` when no row matched.
+
+`DrizzleOrderRepository` implements it, and `TransactionalRepositories.orders` becomes `OrderRepository & OrderWriter & OrderCancellationRepository`. `OrderRepository` does not change, so the portfolio's read runner exposes no write. The unit test of `SubmitOrder` builds a full `TransactionalRepositories`; it receives two stubs that throw if called, and none of its assertions changes.
+
+Both operations return a `StoredOrder` (all the columns of `orders`), mapped by `toStoredOrder`. It applies the checks of `toAccountOrder` (positive integer size, positive price parsed exactly, known side and status) plus `parseOrderType`. A stored value that the domain refuses throws `InvalidStoredDataError` or `DomainError` while reading, before any write: `500` (spec, section 4).
+
+### P3. No `Order` entity
+
+The transition is one decision on the status. A pure function in `src/domain/order/order-cancellation.ts` is enough:
+
+`cancellationOutcome(status: OrderStatus): 'cancellable' | 'already-cancelled' | 'not-cancellable'`, an exhaustive `switch` (INV-O5, FR-4.2, D47).
+
+An entity would hydrate every attribute to guard a single status check, and add no invariant that P4 and P5 do not already enforce. This keeps the order-submission decision (T11): no `Order` class.
+
+### P4. Read, classify, then a conditional update
+
+1. `findOwned` under the lock: `null` → `404 order-not-found`.
+2. `cancellationOutcome`: `already-cancelled` → `409 order-already-cancelled`; `not-cancellable` → `409 order-not-cancellable`.
+3. `cancel`: `UPDATE orders SET status = 'CANCELLED' WHERE id = $1 AND userid = $2 AND status = 'NEW' RETURNING` every column.
+
+- The `SELECT` takes no row lock of its own: every write to a user's orders runs under that user's lock (ADR 0005 §1–2).
+- The conditional `UPDATE` is an additional defense. Under the lock it always matches one row. If it matches none, that is a defect, not a business outcome: the use case throws an internal error, the transaction rolls back, and the answer is `500`.
+- Only `status` is set. No other column of `orders` is written, and no other table.
+
+### P5. The result is validated before the commit (CP-02)
+
+`assertValidCancelledOrder(updated, read, command)` runs inside the transaction, after the `UPDATE` and before the `COMMIT`. On failure it throws `InvalidCancelledOrderError`: the transaction rolls back, nothing is committed, and the answer is `500`. Its message is static and never contains a value.
+
+| Kind | Check |
+|---|---|
+| Result invariants | `status` is `CANCELLED`; `id` equals `orderId`; `userId` equals the command's; every other attribute (`instrumentId`, `side`, `type`, `size`, `price`, `datetime`) equals the one read in step 1 (INV-O6, D20) |
+| Known values | `side` is one of `BUY`, `SELL`, `CASH_IN`, `CASH_OUT`; `type` is `MARKET` or `LIMIT` |
+| Representability | `id`, `userId` and `instrumentId` are integers in [1, 2147483647]; `size` in [1, 2^31 − 1] (`MAX_ORDER_SIZE`); price cents in [1, 9 999 999 999] (`MAX_PRICE_CENTS`); `datetime` is a valid date |
+
+- **Representable in the JSON contract:** within these ranges, every integer is at most 2^53 and every price has at most 10 significant digits, so each is an exact JSON number (ADR 0002). A valid date always has an ISO 8601 form; an out-of-range timestamp maps to an invalid date and is refused here. The checks are a property of the result, defined in the application, with no dependency on the HTTP presenter: a cancellation whose response is known to be unrepresentable is never committed.
+- **Historical data:** the ranges are exactly the domains of the columns (`INTEGER`, `NUMERIC(10, 2)`) and of their constraints (ADR 0006). Every valid stored order passes, including historical `MARKET` orders and cash movements.
+- **Existing guarantees kept:** `assertValidSubmittedOrder` and its ranges do not change. The presenter keeps the JSON number check of ADR 0002 as an extra defense that cannot fail within these ranges; a test proves it at the extremes.
+
+### P6. Presenter
+
+`presentCancelledOrder(order: CancelledOrder): CancelledOrderResponse`, in `order-presenter.ts`:
+- the same field names and mapping as order submission (spec, section 4), reusing `integerToJsonNumber` and `decimalToJsonNumber`;
+- its own type: `side` takes the four stored values and `status` is `CANCELLED`.
+
+`presentSubmittedOrder`, `SubmittedOrder` and `SubmittedOrderResponse` do not change. About ten lines of mapping are repeated so that the submission contract is not widened.
+
+### P7. Path and request validation
+
+`cancelOrderRequestSchema` in `src/http/schemas/cancel-order-schemas.ts`:
+- `userId`: `userIdParam` (Q12);
+- `orderId`: the same rule, through a local alias `orderIdParam = userIdParam`. The shared file does not change;
+- `body`: the boolean from `hasRequestContent`, refused with one static message when `true`.
+
+The three are validated together, and every error is reported in one response. `formatCancelOrderPath` is an allowlist: `userId`, `orderId`, or `body` for any other path (VAL-02). The query string and every header but the framing ones are never read; `Idempotency-Key` is ignored (D47).
+
+### P8. Verification record
+
+The results of the mutations, the commands run and their evidence are recorded in section 12 of this plan. No `implementation.md` is created unless Implement needs one.
+
+### P9. Unit test of the use case
+
+A small unit test with fakes covers the branches: not found, both conflicts, an `UPDATE` that matches no row, and a failed result check. The behavior end to end is covered by the functional tests.
+
+## 3. Architecture and components
+
+Dependencies point inward, as in [architecture.md](../../architecture.md), section 2. New and changed components:
+
+| Layer | Component | Change |
+|---|---|---|
+| Domain | `src/domain/order/order-cancellation.ts` | New: `cancellationOutcome` (P3) |
+| Ports | `src/application/ports/order-cancellation-repository.ts` | New: `StoredOrder`, `OrderCancellationRepository` (P2) |
+| Ports | `src/application/ports/transaction-runner.ts` | `orders` adds `OrderCancellationRepository` |
+| Application | `src/application/use-cases/cancel-order.ts` | New: `CancelOrder`, `CancelOrderCommand` |
+| Application | `src/application/use-cases/cancelled-order.ts` | New: `CancelledOrder`, `assertValidCancelledOrder`, `InvalidCancelledOrderError` (P5) |
+| Infrastructure | `drizzle-order-repository.ts` | `findOwned`, `cancel`, `toStoredOrder` (P2, P4) |
+| HTTP | `src/http/schemas/cancel-order-schemas.ts` | New: `hasRequestContent`, `cancelOrderRequestSchema`, `formatCancelOrderPath` (P1, P7) |
+| HTTP | `order-controller.ts` | `cancelOrderHandler` |
+| HTTP | `order-presenter.ts` | `presentCancelledOrder` (P6) |
+| HTTP | `order-routes.ts` | `POST /users/:userId/orders/:orderId/cancel`; `ordersRouter(submitOrder, cancelOrder)` |
+| Composition | `composition-root.ts` | `CancelOrder` receives the same, possibly decorated, runner as `SubmitOrder` (T16 of the order-submission plan) |
+
+Public API:
+
+```ts
+type CancelOrderCommand = { readonly userId: number; readonly orderId: number };
+type CancelledOrder = StoredOrder & { readonly status: 'CANCELLED' };
+
+class CancelOrder {
+  constructor(transactions: TransactionRunner);
+  /** Resolves only after the commit; the result is checked before it (P5). */
+  execute(command: CancelOrderCommand): Promise<CancelledOrder>;
+}
+```
+
+## 4. Cancellation flow
+
+```
+POST /users/:userId/orders/:orderId/cancel
+  global JSON parser (unchanged)        → 413 / 415 unsupported-encoding / 400 malformed-json
+  routing                               → 404 route-not-found
+  parseRequest(userId, orderId, body)   → 400 validation-failed (userId | orderId | body)
+  CancelOrder.execute
+    runForUser(userId, work)            → 503 no connection, before the transaction
+      lock the user                     → 404 user-not-found; 503 lock timeout or deadlock
+      findOwned(userId, orderId)        → 404 order-not-found; 500 invalid stored data
+      cancellationOutcome(status)       → 409 order-already-cancelled | order-not-cancellable
+      cancel(userId, orderId)           → 500 if no row matched (defect)
+      assertValidCancelledOrder         → 500 (P5)
+    COMMIT                              → 500 on any commit-phase failure (D45)
+  200 presentCancelledOrder
+```
+
+- **Error classification:** unchanged and owned by the runner and the lifecycle. `503` only when no connection was obtained (pool exhaustion before the transaction starts), or for `55P03`/`40P01` after a confirmed rollback. A failure in the commit phase is always `500`. The use case catches nothing: every error propagates and rolls back.
+- **Repeated and failed cancellations (D47):** resolved by the order's state; no stored identity. A retry after a `500` or a lost response answers `409 order-already-cancelled` when the first attempt committed.
+- **Submission identities (D41, ADR 0007):** `order_submissions` is never read or written. A replay reads its status from `order_submissions.status`, the original one, so it still returns `NEW` after a cancellation (AC-CN-09).
+- **Logging (ADR 0008):** nothing new. The access log holds the route pattern; unexpected errors go through the allowlist serializer.
+
+## 5. Arithmetic
+
+None. A cancellation computes no amount: the release follows from the derivation of the account state over `orders` (ADR 0004, D3). The response rounds nothing (P5, P6).
+
+## 6. Testing
+
+Tests create their own data and never read the seed. Synchronization reuses the order-submission helpers (`Gate`, `track`, `waitUntil`, `USER_LOCK_QUERY`, `pg_blocking_pids`, `controllableRunner`, `CommitAckProxy`, `rawRequest`): no fixed sleeps. Fixtures are consistent, so the CS bounds apply (D29, D30); the inconsistent case is AC-CN-10 alone.
+
+### Unit (`test/unit`)
+
+- `domain/order/order-cancellation`: the four statuses.
+- `application/cancel-order`: P9.
+- `application/cancelled-order`: each check of P5 on its own, including an attribute that differs from the read, and the extremes of every range.
+- `http/schemas/cancel-order-schemas`: `hasRequestContent` for each row of P1; path errors not echoed; allowlisted paths.
+- `http/presenters/order-presenter`: `presentCancelledOrder` with `CASH_IN`, `MARKET` and the extreme values of P5.
+- `infrastructure/persistence/order-row-mapping`: `toStoredOrder`.
+
+### Integration (`test/integration/persistence/order-cancellation-repository.test.ts`)
+
+- `findOwned`: own order, another user's order (`null`), unknown id (`null`).
+- `cancel`: a `NEW` order of the user → the updated row, only `status` changed; a non-`NEW` order → `null` and unchanged; another user's order → `null` and unchanged.
+- The `datetime` returned by `cancel` equals the one read and the one returned at creation (PERS-03).
+
+### Functional (`test/functional/orders`)
+
+| File | Content |
+|---|---|
+| `cancel-order-contract` | Contract, path and body validation (raw requests), precedence, ignored query and `Idempotency-Key`, minimal logging check |
+| `cancel-order-portfolio` | Releases seen in the portfolio, the replay after a cancellation, inconsistent users, historical orders |
+| `cancel-order-concurrency` | CS-04, CS-05, CS-13 |
+| `cancel-order-failures` | CS-16, lock timeout, pool exhaustion before the transaction, lost outcomes |
+
+**CS-04 and CS-13, both execution orders (CP-03).** One request holds the user's lock, paused by a `Gate` in `beforeCommit`; the other is observed waiting on the lock through `pg_blocking_pids`; then the gate is released.
+
+| Scenario | Fixture | Cancellation first | Submission first |
+|---|---|---|---|
+| CS-04 (BUY) | Cash 1000; a `NEW` `LIMIT` BUY reserving 1000; available cash 0 | Cancel `200`, then a BUY costing 1000 is accepted (`NEW`); available cash 0 | The BUY is `REJECTED`; then the cancel is `200`; available cash 1000 |
+| CS-13 (SELL) | Holding 10; a `NEW` `LIMIT` SELL of 10; available shares 0 | Cancel `200`, then a `MARKET` SELL of 10 is `FILLED`; available shares 0 | The SELL is `REJECTED`; then the cancel is `200`; available shares 10 |
+
+In every case, available cash and available shares stay ≥ 0.
+
+**CS-05:** two cancellations of the same order, the first paused under the lock and the second waiting on it: `200` and `409 order-already-cancelled`; the reservation is released once.
+
+**Failures:**
+- CS-16: a failure injected after the `UPDATE` (runner hook `repositories`) → `500`; the order stays `NEW` with its reservation; a retry answers `200`.
+- AC-CN-13: the user's row locked from a test connection, with a short lock timeout → `503`, no `Retry-After`; the order stays `NEW`.
+- Pool exhaustion: with the only connection held, a cancellation → `503`; the order stays `NEW`. One case, to show that the runner's classification is preserved for this route.
+- AC-CN-14 (a): `afterCommit` throws → `500`; the retry answers `409 order-already-cancelled`; the portfolio shows the reservation released once.
+- AC-CN-14 (b): `CommitAckProxy` loses the `COMMIT` confirmation → `500`; the retry answers `409 order-already-cancelled`.
+
+**Not repeated:** the infrastructure verified in order submission — connection reuse and discard, backend termination before the `COMMIT`, `asLockConflict`, the lifecycle phases and the error serializer. The cancellation uses the same runner, unchanged.
+
+### Traceability
+
+| Criterion | Tests |
+|---|---|
+| AC-CN-01, AC-CN-02 | `cancel-order-portfolio` |
+| AC-CN-03 | `cancel-order-contract`; `order-cancellation` |
+| AC-CN-04 | `cancel-order-contract`; `order-cancellation-repository` |
+| AC-CN-05 | `cancel-order-contract`; `order-cancellation-repository` |
+| AC-CN-06 | `cancel-order-contract`; `cancel-order-schemas` |
+| AC-CN-07 | `cancel-order-contract` (body, stored row); `cancel-order-portfolio` (release); `order-presenter`; `cancelled-order` |
+| AC-CN-08 | `cancel-order-contract`; `order-cancellation`; `cancel-order` |
+| AC-CN-09 | `cancel-order-portfolio` |
+| AC-CN-10 | `cancel-order-portfolio` |
+| AC-CN-11 | `cancel-order-portfolio` |
+| AC-CN-12 | `cancel-order-contract` (raw requests); `cancel-order-schemas` |
+| AC-CN-13 | `cancel-order-failures` |
+| AC-CN-14 | `cancel-order-failures` (a) and (b) |
+| AC-CN-15 | `cancel-order-contract` |
+| CS-04, CS-05, CS-13 (AC-NF-06) | `cancel-order-concurrency` |
+| CS-16 (AC-NF-06) | `cancel-order-failures` |
+
+### Targeted mutations (CP-04)
+
+Applied one at a time on a disposable copy, as in order submission. Each must be killed by the named test.
+
+| # | Mutation | Killed by |
+|---|---|---|
+| M-CN-01 | `findOwned` without the `userId` condition | AC-CN-05 |
+| M-CN-02 | The `UPDATE` without `status = 'NEW'` | `order-cancellation-repository`: a non-`NEW` order stays unchanged |
+| M-CN-03 | The `UPDATE` without the `userId` condition | `order-cancellation-repository`: another user's order stays unchanged |
+| M-CN-04 | The two `409` codes swapped | AC-CN-08 |
+| M-CN-05 | `Content-Length: 0` counted as content | AC-CN-12: `Content-Length: 0` is accepted |
+| M-CN-06 | Content detected from `req.body`, so `{}` counts as no content | AC-CN-12: `{}` is refused |
+| M-CN-07 | The `UPDATE` also sets `datetime` | AC-CN-07: the response and the stored row keep the original `datetime` |
+| M-CN-08 | The comparison with the read removed from `assertValidCancelledOrder` | `cancelled-order`: a changed attribute is refused |
+| M-CN-09 | An `UPDATE` that matches no row is not treated as a failure | `cancel-order` (P9) |
+
+### Postman (at the close)
+
+A "Cancel Order" folder: a `NEW` order created through the API and cancelled (`200` with structure checks), the repeated cancellation (`409 order-already-cancelled`), `404 order-not-found`, `400` (path and body), and the replay of the original submission (`201`, `NEW`). Keys come from `{{$guid}}`, with no fixed financial values.
+
+## 7. Implementation units and commits
+
+Every unit ships with its tests and ends with `npm run verify` passing. Each commit is made only after explicit approval, with explicit paths only.
+
+| # | Commit | Contents and tests |
+|---|---|---|
+| 1 | `feat(orders): add the cancel order use case` | P2–P5, P9: domain function, port, repository, use case and result check. Unit and integration tests; the stubs in the `SubmitOrder` unit test |
+| 2 | `feat(http): add POST /users/{userId}/orders/{orderId}/cancel` | P1, P6, P7, wiring. Functional contract and portfolio tests; the documentation of section 8 |
+| 3 | `test(orders): verify order cancellation concurrency and failures` | Section 6: CS-04, CS-05, CS-13 (both orders), CS-16, AC-CN-13, pool exhaustion, AC-CN-14. The mutations and section 12. No production code |
+
+After the implementation: **Verify** with `/engineering-review cancel-order`, Postman and the README, then the close, in separate commits. `CLAUDE.md` changes are separate commits, each shown as a diff first.
+
+## 8. Documentation updated during Implement
+
+- `docs/architecture.md`:
+  - §2 and §4: the new files and `CancelOrder` as built;
+  - §3 and §5: no `Order` entity (P3), and the cancel flow as built;
+  - §8: the codes `order-not-found`, `order-already-cancelled` and `order-not-cancellable`.
+- At the close: VAL-01 in `docs/audits/foundation-review.md`; `README.md` (the endpoint and the Postman run); the status of `spec.md` and of this plan; `CLAUDE.md`.
+
+## 9. Verify in Implement
+
+| # | Item | Depends on it |
+|---|---|---|
+| V1 | The parser behavior of P1, reproduced by functional tests: `Content-Length: 0` with JSON gives `{}`; a non-JSON body is not read | P1 |
+| V2 | Node's HTTP parser refuses a malformed or conflicting `Content-Length` before the application, so `Number(value)` only sees digits | P1 |
+| V3 | A chunked request reaches the route with `Transfer-Encoding` in `req.headers`, and an unread body does not break the response | P1 |
+| V4 | Drizzle's `update().returning()` maps `datetime` as a `select` does (PERS-03) | P4, P5 |
+
+## 10. Out of scope
+
+- Authentication and authorization (D46).
+- Any change to the global parser, the runner, the lifecycle or the order-submission contract.
+- An `Idempotency-Key` or any other stored identity for cancellations (D47).
+- New dependencies, tables, migrations or indexes.
+
+## 11. Risks and limitations
+
+| Risk or limitation | Mitigation |
+|---|---|
+| A chunked request with empty content is refused (P1) | Decided and documented in the spec; clients send no body or `Content-Length: 0` for an empty `POST` |
+| A non-JSON body over 10 KB is a `400`, not a `413` | Consistent with the precedence: the global parser does not run for it |
+| The read takes no row lock; correctness relies on every write to a user's orders running under that user's lock (ADR 0005) | The conditional `UPDATE` and the `500` when it matches no row (P4) |
+| A manual edit of `orders` outside the API could break INV-O6 | P5 refuses a result that differs from the read; documented, as in order submission |
+| The lost-confirmation case relies on the test-only proxy | Already verified in order submission (V8 there) |
+
+## 12. Verification record
+
+Filled in during Implement and Verify: the commands run, the mutation results and the evidence.
+
+Not started.
+
+## 13. Deviations approved during Implement
+
+None.

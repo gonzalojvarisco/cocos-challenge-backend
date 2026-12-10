@@ -1,6 +1,6 @@
 # Cancel Order — Specification
 
-- **Status:** Approved (2026-12-10). Specify and Clarify completed; Q2 and Q24 to Q28 resolved (section 9). Next step: Plan, which needs approval to start.
+- **Status:** Approved (2026-12-10). Specify and Clarify completed; Q2 and Q24 to Q28 resolved (section 9). Section 4 refined with the [plan](plan.md) (P1, body detection). Next step: Implement, which needs approval to start.
 - **Feature:** cancel a `NEW` order of a user.
 - **Origin:** an approved scope extension (D12, I3). The statement defines the `CANCELLED` status and the rule that only `NEW` orders can be cancelled, but lists no cancellation endpoint.
 - **Requirements:** FR-4.1 to FR-4.5, NFR-1, NFR-2, NFR-9, NFR-10 ([requirements.md](../../requirements.md)).
@@ -76,11 +76,12 @@ POST /users/1/orders/12/cancel HTTP/1.1
 | Query string | Ignored and never logged, as in the other endpoints |
 | Headers | None is required. `Idempotency-Key` is not used: if sent, it is ignored, like any other header (D47) |
 
-**No body (Q28, VAL-01):**
-- A request without content is valid: no body at all, or `Content-Length: 0`.
-- Any non-empty content is refused with `400 validation-failed`, with one error on `body`. This applies to `{}`, to any other JSON value and to content that is not JSON, whatever its `Content-Type`.
-- The errors of the global parser come first (see "Order of precedence").
-- How the presence of content is detected, given the actual behavior of the Express parser, is decided in the plan.
+**No body (Q28, VAL-01).** Decided from the message framing headers, never from the parsed body ([plan](plan.md), P1):
+- Valid: a request with neither `Transfer-Encoding` nor `Content-Length`, or with `Content-Length: 0`.
+- Refused with `400 validation-failed`, with one error on `body`:
+  - a request with `Content-Length` greater than 0, whatever its content (`{}`, any other JSON value, or content that is not JSON) and whatever its `Content-Type`;
+  - a request with `Transfer-Encoding`, even when its content turns out to be empty.
+- The errors of the global parser come first (see "Order of precedence"). The global parser is not changed.
 
 ### Successful response
 
@@ -195,6 +196,7 @@ A technical failure from step 4 onwards is answered with `503` or `500` (section
 | A user in financial inconsistency | Cancelled; exactly its reservation is released; the user may stay inconsistent | D29, D30, D31 |
 | A body `{}`, any other JSON, or non-JSON content | `400 validation-failed` on `body` | Q28 |
 | No body, or `Content-Length: 0` | Valid | Q28 |
+| `Transfer-Encoding`, even with empty content | `400 validation-failed` on `body` | Q28, plan P1 |
 | `Idempotency-Key` sent | Ignored | D47 |
 | The original submission replayed after the cancellation | The original `201` body, status `NEW` | D41, ADR 0007 |
 | A cancellation concurrent with a submission that needs the reservation | CS-04, CS-13 | D25 |
@@ -242,7 +244,7 @@ AC-CN-01 to AC-CN-04 are in [requirements.md](../../requirements.md), unchanged.
 - **AC-CN-09** — After a cancellation, a replay of the original submission returns the original `201` body, with status `NEW`. The same key with different content is `409 idempotency-key-reused` (D41, ADR 0007).
 - **AC-CN-10** — A user in financial inconsistency can cancel a `NEW` order. Exactly its reservation is released, and the user may stay inconsistent (D29, D30).
 - **AC-CN-11** — A historical `NEW` `MARKET` order, and a historical `NEW` `CASH_IN` or `CASH_OUT`, can be cancelled. Only their reservation, if any, is released (FR-4.1, D3, A6).
-- **AC-CN-12** — A request without content, `Content-Length: 0` included, is accepted. Any non-empty content, `{}` and non-JSON content included, is `400 validation-failed` on `body`, after the errors of the global parser (Q28).
+- **AC-CN-12** — A request with neither `Transfer-Encoding` nor `Content-Length`, or with `Content-Length: 0`, is accepted. A request with `Content-Length` greater than 0, `{}` and non-JSON content included, or with `Transfer-Encoding`, is `400 validation-failed` on `body`, after the errors of the global parser (Q28).
 - **AC-CN-13** — A lock timeout is `503 temporarily-unavailable`, without `Retry-After`. The order stays `NEW`, with its reservation (D45, D47, API-01).
 - **AC-CN-14** — A cancellation whose `COMMIT` succeeded but whose response was lost, or answered `500`, is answered `409 order-already-cancelled` on retry. The reservation was released once (D47).
 - **AC-CN-15** — Errors follow the order of precedence of section 4.
