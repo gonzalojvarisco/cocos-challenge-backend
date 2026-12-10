@@ -241,7 +241,7 @@ const marketSell = (stock: number, quantity: number): Body => ({
 });
 
 describe('competing for cash and shares (CS-01, CS-02, CS-07, CS-14)', () => {
-  it('CS-01: with 550 available, 10 concurrent BUYs costing 100 each: exactly 5 FILLED', async () => {
+  it('CS-01, AC-NF-01: with 550 available, 10 concurrent BUYs costing 100 each: exactly 5 FILLED', async () => {
     const { account, stock } = await trader(550, '100.00');
 
     const { responses, waiting } = await contend(
@@ -271,7 +271,7 @@ describe('competing for cash and shares (CS-01, CS-02, CS-07, CS-14)', () => {
     expectAllWaitedForTheUserLock(waiting, 10);
   });
 
-  it('CS-02: with 10 shares, 3 concurrent SELLs of 5: exactly 2 FILLED', async () => {
+  it('CS-02, AC-NF-02: with 10 shares, 3 concurrent SELLs of 5: exactly 2 FILLED', async () => {
     const { account, stock } = await trader(0, '50.00', 10);
 
     const { responses, waiting } = await contend(
@@ -495,7 +495,7 @@ describe('forced orders, both ways (CS-03, CS-11, CS-12, CS-17; V9)', () => {
   });
 
   it.each([2, 3])(
-    'CS-17: same identity, BUY %d first, then the other content: 201 then 409',
+    'CS-17, AC-OR-36: same identity, BUY %d first, then the other content: 201 then 409',
     async (first) => {
       const { account, stock } = await trader(1000, '100.00');
       const other = first === 2 ? 3 : 2;
@@ -689,6 +689,7 @@ describe('a retry while the original holds the lock (SO-C1, SO-C3, AC-OR-29)', (
 
       expect(run.second.status).toBe(503);
       expect(JSON.parse(run.second.text)).toStrictEqual(UNAVAILABLE);
+      expect(run.second.headers['retry-after']).toBeUndefined();
       // The 503 came from the lock timeout (55P03) of this very attempt.
       const entry = await waitUntil(() => retryableLogs()[logged], 'the 503 is logged');
       expect(JSON.stringify(entry)).toContain('55P03');
@@ -723,6 +724,7 @@ describe('a retry while the original holds the lock (SO-C1, SO-C3, AC-OR-29)', (
 
     expect(refused.status).toBe(503);
     expect(JSON.parse(refused.text)).toStrictEqual(UNAVAILABLE);
+    expect(refused.headers['retry-after']).toBeUndefined();
     expect(await persistedCounts(fixtures.db)).toEqual(before);
     const retry = await postOrder(shortApplication.app, account.userId, marketBuy(stock, 2), 'K');
     expect(retry.status).toBe(201);

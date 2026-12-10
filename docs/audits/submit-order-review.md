@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-09
 - **Reviewed state:** `main` at `648278a`, with a clean working tree. Submit Order commits: `6dbd460`, `7e44354` (plan), `a67756b`, `6c14338`, `9809c4c`, `295077f`, `0f47bb1`, `9036c10`, `0be5e14`, `ac93a3d`, `c889276` (units 1–9), `c745815`, `648278a` (unit 10).
-- **Status:** Report approved. No blocking findings. SO-01, SO-02 and SO-03 open, to be resolved during Verify; SO-04 deferred to Phase 3 with PF-02. No confirmed defect in production code.
+- **Status:** Report approved. No blocking findings. SO-01, SO-02 and SO-03 resolved during Verify, with tests only; SO-04 deferred to Phase 3 with PF-02. No confirmed defect in production code.
 
 This document is the single source of the review's findings. Other documents point here instead of repeating them. A finding's status is updated here when it is resolved.
 
@@ -26,14 +26,14 @@ Severity scale: Critical, High, Medium, Low, Informational.
 
 | Id | Title | Category | Severity | Resolution | Status |
 |---|---|---|---|---|---|
-| SO-01 | No test asserts that `503` responses carry no `Retry-After` | Testing | Low | During Verify: tests only | Open |
-| SO-02 | No regression test for a MARKET order whose latest `close` is `NaN` | Testing | Low | During Verify: tests only, linked to PF-01 (`marketdata.close`); reevaluated when the Phase 3 constraint is added | Open |
-| SO-03 | Some acceptance criteria ids are missing from the test names | Testing, traceability | Informational | During Verify: test titles only | Open |
+| SO-01 | No test asserts that `503` responses carry no `Retry-After` | Testing | Low | During Verify: tests only | Resolved |
+| SO-02 | No regression test for a MARKET order whose latest `close` is `NaN` | Testing | Low | During Verify: tests only, linked to PF-01 (`marketdata.close`); reevaluated when the Phase 3 constraint is added | Resolved |
+| SO-03 | Some acceptance criteria ids are missing from the test names | Testing, traceability | Informational | During Verify: test titles only | Resolved |
 | SO-04 | The scope of PF-02 now includes the order responses | Security (OWASP API8) | Informational | Phase 3, as an extension of PF-02 | Deferred |
 
 ### SO-01 — No test asserts the absence of `Retry-After`
 
-- **Location:** `test/functional/orders/submit-order-failures.test.ts`, lines 237–254 (pool exhaustion), and the lock timeout `503` tests of `test/functional/orders/submit-order-idempotency.test.ts`.
+- **Location:** the lock timeout `503` tests of `test/functional/orders/submit-order-concurrency.test.ts` (`SO-C1, SO-C3: a retry beyond the lock timeout is 503…`, two cases, and `AC-OR-29: a lock held beyond the lock timeout is 503…`), and the pool exhaustion test of `test/functional/orders/submit-order-failures.test.ts` (`with the only connection held, another user is 503…`). The first version of this report placed the lock timeout tests in `submit-order-idempotency.test.ts`; corrected when the finding was resolved.
 - **Evidence:**
   - the contract states that `503` carries no `Retry-After` (spec, section 4, line 224; ADR 0005 §5; plan T5);
   - the `503` tests assert the status, the body, the logs and that nothing was persisted, but no header;
@@ -44,6 +44,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 - **Recommended correction:** in the existing lock timeout and pool exhaustion tests, assert `expect(response.headers['retry-after']).toBeUndefined()`. No new helper.
 - **Verification:** a disposable mutation that sets the header in the error handler must make the tests fail.
 - **Decision:** Resolve during Verify.
+- **Resolution:** Resolved. The three tests assert `expect(response.headers['retry-after']).toBeUndefined()` right after the body, covering the four `503` cases: `submit-order-concurrency.test.ts`, lines 692 (both `SO-C1, SO-C3` cases) and 727 (`AC-OR-29`); `submit-order-failures.test.ts`, line 256. The portfolio and Foundation `503` tests are out of scope and unchanged. Mutation M-SO-01, on a disposable copy, added `if (known.status === 503) res.set('Retry-After', '1');` in the error handler. The control run passed 33/33. The mutant failed exactly the four cases, each on the new assertion (`expected '1' to be undefined`), and the other 29 tests passed.
 
 ### SO-02 — No regression test for a `NaN` latest close
 
@@ -57,6 +58,13 @@ Severity scale: Critical, High, Medium, Low, Informational.
 - **Recommended correction:** a functional test that seeds a `NaN` close and asserts that the MARKET order answers `500 internal-error` and persists neither an order nor an identity, and that a LIMIT order on the same instrument answers `201`. It reproduces P1 with no new mechanism.
 - **Verification:** a disposable mutation that maps a `NaN` close to `null` in the repository must make the test fail.
 - **Decision:** Resolve during Verify, linked to PF-01 (`marketdata.close`, [portfolio-review.md](portfolio-review.md)). Once the Phase 3 constraint excludes `NaN` from `close`, the test can no longer seed one: reevaluate it then (remove it, or move the guarantee to the migration tests).
+- **Resolution:** Resolved. A functional test in `test/functional/orders/submit-order-values.test.ts`, line 531, block `invalid stored data (ADR 0006; PF-01, SO-02)`, against PostgreSQL 18 with the existing helpers. The account has 1000 pesos of cash, and the instrument's latest close is `NaN`.
+  - The MARKET order answers `500` with the exact generic body.
+  - Read from an independent connection, the order and identity counts and the user's stored orders are unchanged.
+  - The whole portfolio body is unchanged.
+  - A LIMIT BUY of 1 at 10 with the same idempotency key answers `201 NEW`, which shows the failed attempt consumed no identity. It adds exactly one order and one identity, and the portfolio shows `reservedCash` 10 and `availableCash` 990.
+
+  A comment links the test to PF-01 and its Phase 3 reevaluation. Mutation M-SO-02, on a disposable copy, mapped a `'NaN'` close to `null` in `findLatestCloses`. The control run passed 28/28. The mutant failed only the new test, on `expected 422 to be 500`, and the other 27 tests passed.
 
 ### SO-03 — Acceptance criteria ids missing from test names
 
@@ -69,6 +77,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 - **Recommended correction:** add the ids to the existing titles: `CS-01 / AC-NF-01`, `CS-02 / AC-NF-02`, the CS-10 `describe` with `AC-NF-04`, and `CS-17 / AC-OR-36`. Titles only; no assertion, fixture or logic changes.
 - **Verification:** each id is found in `test/`; the suites pass with the same number of tests.
 - **Decision:** Resolve during Verify, with the proposed renames.
+- **Resolution:** Resolved. The four titles now read `CS-01, AC-NF-01: …`, `CS-02, AC-NF-02: …`, `CS-17, AC-OR-36: …` and `atomicity: … (CS-10, AC-OR-37, AC-NF-04)`. The separator is a comma, the style of the existing titles, instead of the slash first proposed. Titles only: data, fixtures, assertions and logic are unchanged, and AC-NF-06 is not added. Each id is found once in `test/`.
 
 ### SO-04 — PF-02 extends to the order responses
 
@@ -97,8 +106,8 @@ Tracked in [foundation-review.md](foundation-review.md) and [portfolio-review.md
 | PERS-03 | Stays resolved | Direct evidence: the regression test `PERS-03: datetime under a non-UTC process time zone` (`test/integration/persistence/order-submission-repository.test.ts`, lines 359–392) runs under `TZ=America/Argentina/Buenos_Aires`, checks that the zone is in effect, and asserts that the inserted order, the recorded submission and the stored `datetime::text` hold the same UTC instant. By inspection: `datetime` is written with `returning` and read only through Drizzle; the history query never selects it. |
 | PERS-04 | Stays resolved | By inspection: `set_config('lock_timeout', $1, true)` with a bind parameter; a test shows the timeout does not outlive the transaction on a reused connection. |
 | TEST-02 | Stays resolved | Two kinds of tests in `test/integration/persistence/migrations.test.ts`. **Structural** (lines 306–324): for every table of `schema.ts`, the constraints by name and kind, and the indexes that back no constraint by name. They detect drift between `schema.ts` and the migrations, but not a changed definition under the same name. **Behavioral**, which verify that definition: a `NaN` price, also in lowercase and through an `UPDATE`, fails with `23514` (lines 378–395); migration 0003 changes the check definition, keeps the data of a clean database, and refuses a database holding a `NaN` price, changing nothing (lines 482–536); a `NaN` amount in `order_submissions` fails with `23514` on `order_submissions_amount_check` (lines 716–727). |
-| PF-01 | `orders.price`: stays resolved (`6c14338`). `marketdata.close`: stays Deferred to Phase 3 | The behavioral tests above. P1 shows that the order flow fails closed on a `NaN` close; SO-02 adds its regression test. |
-| API-01 | Stays resolved (decision) | P2 confirms the behavior; SO-01 adds the missing assertion. |
+| PF-01 | `orders.price`: stays resolved (`6c14338`). `marketdata.close`: stays Deferred to Phase 3 | The behavioral tests above. P1 shows that the order flow fails closed on a `NaN` close; the SO-02 resolution adds its regression test. |
+| API-01 | Stays resolved (decision) | P2 confirms the behavior; the SO-01 resolution adds the missing assertion. |
 
 ## Reviewed without findings
 
@@ -122,13 +131,20 @@ Tracked in [foundation-review.md](foundation-review.md) and [portfolio-review.md
 **By inspection only:** everything under "Earlier findings that apply" and "Reviewed without findings" that is not P1–P3. Also the `ETag` on the `201`, `409` and `422` responses (SO-04).
 
 **Historical runs (Implement, not repeated in this review):**
-- `npm run verify` passed at the end of every unit, last with 1270 tests in Unit 10. No production code or test changed after that run.
+- `npm run verify` passed at the end of every unit, last with 1270 tests in Unit 10. When the review ran, no production code or test had changed since.
 - The mutations, verifications V1–V9 and stability runs are recorded in [implementation.md](../specs/submit-order/implementation.md).
 
-**Not executed:**
-- `npm run verify`, because nothing changed since the last run.
+**Not executed during the review:**
+- `npm run verify`, because nothing had changed since the last run.
 - The Neon database (forbidden until Phase 3).
 - The Postman collection, which requires its own approval.
+
+**After the SO-01, SO-02 and SO-03 corrections** (tests and this document only, no production code):
+- the three affected functional suites passed, 61 tests;
+- mutations M-SO-01 and M-SO-02 ran on disposable copies inside temporary containers, each after a passing control run (see each resolution);
+- `npm run verify` on the working tree passed: type check, lint, format check, 1271 tests in 63 files and build;
+- `git diff --check` was clean;
+- the leftover Testcontainers resources were removed, and the persistent volumes and existing containers were left unchanged.
 
 ## Limitations
 
@@ -145,6 +161,5 @@ Tracked in [foundation-review.md](foundation-review.md) and [portfolio-review.md
 
 ## Pending
 
-- Resolve SO-01, SO-02 and SO-03 during Verify. Their corrections need their own approval, and their statuses change here only once each correction is implemented and verified.
 - The Postman "Submit Order" folder and its run against the local API (README), with its own approval.
 - The close of Submit Order.

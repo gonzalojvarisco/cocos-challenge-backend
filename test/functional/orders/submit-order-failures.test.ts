@@ -157,7 +157,7 @@ async function expectRetryCreatesTheOrder(
   expect(await portfolio(app, account)).toMatchObject({ cashBalance: 800, availableCash: 800 });
 }
 
-describe('atomicity: a failure inside the transaction persists nothing (CS-10, AC-OR-37)', () => {
+describe('atomicity: a failure inside the transaction persists nothing (CS-10, AC-OR-37, AC-NF-04)', () => {
   const injected = (): Error => new Error('injected failure');
 
   it.each([
@@ -253,6 +253,7 @@ describe('connection acquisition (AC-OR-29 scope; T4)', () => {
     expect((await first.promise).status).toBe(201);
     expect(refused.status).toBe(503);
     expect(JSON.parse(refused.text)).toStrictEqual(UNAVAILABLE);
+    expect(refused.headers['retry-after']).toBeUndefined();
     expect(await persistedCounts(fixtures.db)).toEqual({
       orders: before.orders + 1,
       submissions: before.submissions + 1,

@@ -528,6 +528,58 @@ describe('refused orders persist nothing (AC-OR-17, AC-OR-19)', () => {
   });
 });
 
+describe('invalid stored data (ADR 0006; PF-01, SO-02)', () => {
+  const INTERNAL = {
+    type: 'about:blank',
+    title: 'Internal Server Error',
+    status: 500,
+    code: 'internal-error',
+  };
+
+  // A NaN latest close is invalid stored data, not "no price" (AC-OR-17): a
+  // MARKET order fails closed. Reevaluate in Phase 3 with PF-01: once the
+  // marketdata.close constraint excludes NaN (D38), it can no longer be seeded.
+  it('a MARKET order whose latest close is NaN is 500 and persists nothing; a LIMIT order is evaluated normally', async () => {
+    const { account, stock } = await accountWith(1000, 'NaN');
+    const counts = await persistedCounts(fixtures.db);
+    const stored = await storedOrders(fixtures.db, account.userId);
+    const before = await portfolio(account);
+
+    const market = await postOrder(
+      application.app,
+      account.userId,
+      { instrumentId: stock, side: 'BUY', type: 'MARKET', quantity: 1 },
+      'K',
+    );
+
+    expect(market.status).toBe(500);
+    expect(JSON.parse(market.text)).toStrictEqual(INTERNAL);
+    expect(await persistedCounts(fixtures.db)).toEqual(counts);
+    expect(await storedOrders(fixtures.db, account.userId)).toEqual(stored);
+    expect(await portfolio(account)).toEqual(before);
+
+    // The same key: the failed attempt consumed no identity.
+    const limit = await postOrder(
+      application.app,
+      account.userId,
+      { instrumentId: stock, side: 'BUY', type: 'LIMIT', quantity: 1, price: 10 },
+      'K',
+    );
+
+    expect(limit.status, limit.text).toBe(201);
+    expect(limit.body).toMatchObject({ status: 'NEW', quantity: 1, price: 10 });
+    expect(await persistedCounts(fixtures.db)).toEqual({
+      orders: counts.orders + 1,
+      submissions: counts.submissions + 1,
+    });
+    expect(await portfolio(account)).toMatchObject({
+      cashBalance: 1000,
+      reservedCash: 10,
+      availableCash: 990,
+    });
+  });
+});
+
 describe('tradable instruments (AC-OR-25)', () => {
   it.each([null, 'moneda'])('an instrument with type %j is tradable', async (type) => {
     const { account } = await accountWith(1000, null);
