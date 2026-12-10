@@ -1,6 +1,6 @@
 # Phase 3, Hardening & Delivery — Assessment and plan
 
-- **Status:** Approved (2026-12-10). Steps 3.1 (Assessment & Planning), 3.2 (Hardening: H1, H2, H3), 3.2b (persistent local stack), 3.3 (Database & Neon) and 3.4 (Final Verification) completed. Step 3.5 (Delivery): the preparation is completed; the push is pending. Phase 3 is not completed.
+- **Status:** Approved (2026-12-10). Steps 3.1 (Assessment & Planning), 3.2 (Hardening: H1, H2, H3), 3.2b (persistent local stack), 3.3 (Database & Neon), 3.4 (Final Verification) and 3.5 (Delivery) completed. Phase 3 is completed (2026-12-10).
 - **Baseline:** commit `131c83b` (Phase 2 completed).
 - **Scope:** the open items left by Phases 1 and 2, the Neon migration, the final verification and the delivery. Findings are referenced by id and not restated: each one stays recorded in its audit ([docs/audits/](../../audits/)), in [architecture.md](../../architecture.md), section 14, or in [ADR 0003](../../adr/0003-persistence-and-migrations.md).
 
@@ -292,11 +292,11 @@ Its report follows the skill: it is approved before its findings are recorded in
 
 - [x] README final: running with Compose, locally and without Node; tests; endpoints; Postman; decisions; known limitations; the Neon status; the verified environment.
 - [x] Audits, architecture.md sections 14 and 16, and the ADRs with their final statuses.
-- [ ] CLAUDE.md with Phase 3 completed, in a separate commit, with its diff shown first. Updated to "delivery prepared" in the preparation; "completed" after the push.
-- [ ] `git status` clean, Conventional Commits, `git diff --check` clean. Checked with the commits of the preparation.
+- [x] CLAUDE.md with Phase 3 completed, in a separate commit, with its diff shown first. Updated to "delivery prepared" in the preparation, and to "completed" in the closing commit after the push.
+- [x] `git status` clean, Conventional Commits, `git diff --check` clean. Checked with every commit of the delivery.
 - [x] Neon migrated and documented, or documented as not migrated.
-- [ ] The push of `main` to `origin`, only with explicit authorization. No version tag.
-- [ ] The repository on GitHub accessible to the evaluators.
+- [x] The push of `main` to `origin`, only with explicit authorization. No version tag.
+- [x] The repository on GitHub accessible to the evaluators: public, readable without authentication. Communicating the delivery to Cocos is outside the repository.
 
 ## 8. Out of scope
 
@@ -676,6 +676,26 @@ Documentation only, on top of the verified candidate `6054b24`. No code, test, d
 - the push of `main` to `origin`, with its own authorization;
 - the repository on GitHub, accessible to the evaluators;
 - CLAUDE.md with Phase 3 completed, after the push.
+
+### 3.5 — Delivery (2026-12-10)
+
+E-05 is resolved: the project was published on GitHub on 2026-12-10.
+
+- **Preconditions:**
+  - `main` at `7a5718f`, with a clean working tree;
+  - `origin` set to the project's GitHub repository;
+  - the diff with the candidate `6054b24` was documentation only.
+- **Fetch:** `origin/main` was still at `428168a`. `main` was 32 commits ahead and 0 behind, with no divergence, so the push was a fast-forward. The remote had no tags.
+- **Push:** `git push origin main` went from `428168a` to `7a5718f` and exited with 0. It published 32 commits, with no force and no tag.
+- **Remote verification:**
+  - The remote `main` and `HEAD` are both at `7a5718f`, the same as the local `HEAD`. The branches are 0 ahead and 0 behind, and the working tree is clean.
+  - The repository is public: its page, the raw README and an anonymous `git ls-remote` all answer without authentication.
+  - The README served by GitHub is identical to the local one.
+  - The remote has no tags.
+- **Scope:** this step publishes the repository. Communicating the delivery to Cocos happens outside the repository and is not recorded here.
+- **Closing commits:** this record and CLAUDE.md, documentation only, follow the push and are published with a second fast-forward push.
+
+**Phase 3 is completed.** The technically verified state is the candidate `6054b24`. Every later commit changes documentation only. Both backups, their checksums, the `:pre-hardening` images and the persistent local stack are kept until a later decision.
 
 ## 10. Deviations approved during implementation
 

@@ -2,7 +2,7 @@
 
 REST API for the Cocos backend challenge: a user's portfolio, instrument search, order submission and, as an approved extension, order cancellation. Built with Node.js, TypeScript, Express and PostgreSQL. Errors use the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details format.
 
-> **Status:** Phases 1 and 2 completed: the four endpoints are implemented and verified. Phase 3 (Hardening & Delivery): the hardening, the Neon migration and the final verification are completed, and the delivery is prepared; the push is pending. The delivery candidate `6054b24` passed the final verification on 2026-12-10, from a clean clone ([docs/audits/final-verification.md](docs/audits/final-verification.md)). Later commits change documentation only.
+> **Status:** Phases 1 to 3 completed: the four endpoints are implemented and verified, and the project was published on GitHub on 2026-12-10. The delivery candidate `6054b24` passed the final verification on 2026-12-10, from a clean clone ([docs/audits/final-verification.md](docs/audits/final-verification.md)). The commits after it change documentation only.
 
 ## Contents
 
