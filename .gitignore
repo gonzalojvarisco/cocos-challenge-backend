@@ -5,6 +5,8 @@ coverage/
 *.log
 .env.*
 !.env.example
+# Local Claude Code settings; the shared skills in .claude/skills are versioned
+.claude/settings.local.json
 # Local Postman app metadata; the collection itself lives in postman/
 .postman/
 # Postman-generated workspace files
