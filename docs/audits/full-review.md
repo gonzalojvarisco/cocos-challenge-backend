@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-10
 - **Reviewed state:** `main` at `f988fb0`, with a clean working tree before and after the review. Production code last changed in `b2e7c10` (H2), whose `npm run verify` passed with 1459 tests in 73 files ([hardening plan](../specs/hardening/plan.md), section 9). Every later commit changes documentation only.
-- **Status:** Report approved (2026-12-10). No blocking findings. No Critical, High or Medium findings, and no regression. FV-03 is an accepted limitation. Update of 2026-12-10 (V2): FV-01, FV-02, FV-04 and FV-05 resolved. FV-01, FV-04 and FV-05 change documentation and `.gitignore` only; FV-02 changes the unversioned `.env.neon` and its documentation, verified through both Neon connections, read-only.
+- **Status:** Report approved (2026-12-10). No blocking findings. No Critical, High or Medium findings, and no regression. FV-03 is an accepted limitation. Update of 2026-12-10 (V2): FV-01, FV-02, FV-04 and FV-05 resolved. FV-01, FV-04 and FV-05 change documentation and `.gitignore` only; FV-02 changes the unversioned `.env.neon` and its documentation, verified through both Neon connections, read-only. Update of 2026-12-10 (V3, V4): the final verification, including the Postman run, is completed and recorded in [final-verification.md](final-verification.md); the "Pending" section below reflects the state at the time of the review.
 
 This document is the single source of the findings of the final review (`/engineering-review full`, step 3.4, V1 of the [hardening plan](../specs/hardening/plan.md)). Other documents point here instead of repeating them. A finding's status is updated here when it is resolved.
 
