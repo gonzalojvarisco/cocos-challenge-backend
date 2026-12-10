@@ -1,6 +1,6 @@
 # Phase 3, Hardening & Delivery — Assessment and plan
 
-- **Status:** Approved (2026-12-10). Steps 3.1 (Assessment & Planning), 3.2 (Hardening: H1, H2, H3), 3.2b (persistent local stack) and 3.3 (Database & Neon) completed. Steps 3.4 (Final Verification) and 3.5 (Delivery) not started. Phase 3 is not completed.
+- **Status:** Approved (2026-12-10). Steps 3.1 (Assessment & Planning), 3.2 (Hardening: H1, H2, H3), 3.2b (persistent local stack), 3.3 (Database & Neon) and 3.4 (Final Verification) completed. Step 3.5 (Delivery) not started. Phase 3 is not completed.
 - **Baseline:** commit `131c83b` (Phase 2 completed).
 - **Scope:** the open items left by Phases 1 and 2, the Neon migration, the final verification and the delivery. Findings are referenced by id and not restated: each one stays recorded in its audit ([docs/audits/](../../audits/)), in [architecture.md](../../architecture.md), section 14, or in [ADR 0003](../../adr/0003-persistence-and-migrations.md).
 
@@ -620,6 +620,35 @@ The Neon database was migrated to `0005` and verified. The evidence is recorded 
   - the re-evaluation of dependencies, including an explicit `sslmode=verify-full` for the Neon connection strings.
 - **3.5:** the delivery and the push.
 
+### 3.4 — Final Verification (2026-12-10)
+
+Step 3.4 ran in four parts, each approved before the next one:
+- **V1:** `/engineering-review full`, with the re-evaluation of dependencies and TLS. Recorded in [full-review.md](../../audits/full-review.md) (`fd55d3c`).
+- **V2:** the corrections FV-01, FV-02, FV-04 and FV-05 (`fe8f2c7`, `80e6cf8`, `6bf3169`, `6054b24`). FV-03 was accepted.
+- **V3:** the clean clone of the candidate `6054b24`, the automated verification, Docker and the production artifact.
+- **V4:** the manual Postman run.
+
+The evidence of V3 and V4 is recorded once, in [final-verification.md](../../audits/final-verification.md).
+
+**Outcome:**
+- **V3:** every criterion of section 6.2 passed.
+  - `npm run verify` passed on the clean clone, with 1459 tests in 73 files.
+  - `npm audit --omit=dev` found 0 vulnerabilities.
+  - The images were built with no application cache, and the six migrations were applied.
+  - The production artifact was verified.
+- **V4:** two runs of the Collection Runner, each with 31 requests and 96 tests passed, so 192 of 192. The effects on the disposable database are the expected ones, and the 12 financial decisions were verified independently.
+- **Findings:**
+  - V3-01 and V3-03, documentation only, are left for 3.5.
+  - V3-02 is an accepted observation.
+  - OD-01, a run against the persistent local stack, is an operational deviation, accepted with no remediation required.
+- **Cleanup:** the disposable stack was removed. The persistent stack, the backups and the `:pre-hardening` images are kept.
+
+**Not run again:** the H1, H2 and 3.3 experiments, and the mutation campaigns. No code changed.
+
+**Still pending, 3.5:**
+- the final README, including V3-01 and V3-03;
+- the delivery and the push.
+
 ## 10. Deviations approved during implementation
 
 Step 3.3 (section 5.3), each approved before it was applied:
@@ -630,3 +659,7 @@ Step 3.3 (section 5.3), each approved before it was applied:
   - a failed migration with a confirmed rollback, and its re-run.
 - **`lock_timeout` for the migrator (step 5).** `PGOPTIONS='-c lock_timeout=5s'` in the migrator's container, verified effective on the direct connection before the migration. No code or Neon setting changed.
 - **N3 (section 5.1).** It was not rejected, as feared, but ignored. Accepted as limitation N4. The API keeps the pooled connection, and neither option of "If N3 fails" was applied.
+
+Step 3.4 (section 6.2), approved with the results of V3 and V4:
+- **Image build (clean clone).** `docker compose -p <disposable> build --no-cache`, then `up`, instead of `up --build`, so that no application layer came from the build cache.
+- **Two Postman runs instead of one.** The user ran the Collection Runner twice against the disposable stack: 96 of 96 tests each, 192 of 192 in total. A third, unexported run reached the persistent local stack. It is recorded as OD-01, an accepted operational deviation with no remediation, and is not counted ([final-verification.md](../../audits/final-verification.md)).
