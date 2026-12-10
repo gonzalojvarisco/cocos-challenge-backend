@@ -105,8 +105,9 @@ The contract of each case is in the [submit-order spec](specs/submit-order/spec.
 | FR-4.2 | Cancelling an order in any other status is refused, and the order is left unchanged. | `[C]` |
 | FR-4.3 | Cancelling an order releases its reservation. | `[D3]` |
 | FR-4.4 | Cancelling an unknown order is refused as not found. | `[Derived]` |
+| FR-4.5 | Cancelling an order of another user is refused as not found, and the order is left unchanged. | `[D46]` |
 
-Whether cancellation must check the order's owner is open (Q2).
+The contract of each case is in the [cancel-order spec](specs/cancel-order/spec.md), section 4.
 
 ## 4. Non-functional requirements
 
@@ -151,6 +152,7 @@ Whether cancellation must check the order's owner is open (Q2).
 | Orders with the same timestamp | Applied in a deterministic order: `datetime`, then `id` | D35 |
 | Lock timeout or deadlock during an operation | Nothing persisted; retryable error, not `REJECTED` | NFR-10 |
 | Cancelling an already cancelled, filled or rejected order | Refused; unchanged | FR-4.2 |
+| Cancelling an order of another user | Refused as not found; unchanged | FR-4.5, D46 |
 | Concurrent orders that fit individually but not together | The combined result never makes available cash or shares negative | NFR-2 |
 | The same submission retried | At most one order exists | NFR-3 |
 | A used submission identity with different content | Refused; nothing persisted | NFR-3, D41 |
@@ -222,6 +224,8 @@ AC-OR-13 to AC-OR-39, from the Clarify step, are in the [submit-order spec](spec
 - **AC-CN-02** — Cancelling a `NEW` SELL makes it `CANCELLED` and restores the reserved shares.
 - **AC-CN-03** — Cancelling a `FILLED`, `REJECTED` or `CANCELLED` order is refused, and the order is unchanged.
 - **AC-CN-04** — Cancelling an unknown order is refused as not found.
+
+AC-CN-05 to AC-CN-15, from the Clarify step, are in the [cancel-order spec](specs/cancel-order/spec.md), section 10.
 
 ### Non-functional
 

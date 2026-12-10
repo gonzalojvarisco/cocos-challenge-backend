@@ -316,6 +316,26 @@ These decisions come from the Clarify step of the order-submission feature ([spe
 - **Rationale:** D36 states that a technical failure persists nothing. That holds only when the rollback is confirmed; a failure during or after the commit cannot know the outcome.
 - **Status:** Approved (2026-12-09). Refines D36.
 
+#### D46 — Cancellation ownership
+- **Decision:**
+  - A cancellation names its user in the path, as order submission does (Q20).
+  - The user's lock is taken first, and the order is read under it, by its id and that user (ADR 0005 §2).
+  - An order that does not exist, and one that belongs to another user, are both refused as not found. The response does not reveal whether the id exists for someone else.
+  - This keeps each operation within one user's data. It is not authentication or authorization, which stay out of scope: any client can name any user.
+- **Rationale:** Q2 recommended it. With the user in the path, the lock is taken before any read. A single answer for both cases does not expose other users' order ids (OWASP API1).
+- **Status:** Approved (2026-12-10). Resolves Q2 and Q26.
+
+#### D47 — Repeated and failed cancellations
+- **Decision:**
+  - A cancellation stores no identity: the order's state resolves a repetition. The first cancellation of a `NEW` order succeeds. A later one is refused as already cancelled, with a code of its own, distinct from the refusal of `FILLED` and `REJECTED` orders.
+  - Failures follow D45. A `503` guarantees that the current attempt changed nothing, not that the order is still `NEW`. A `500` makes no claim, because the `COMMIT` outcome may be unknown.
+  - After a `503`, a `500` or a lost response, the client sends the same request again. A success or an "already cancelled" answer both mean that the order is cancelled and its reservation was released once.
+- **Rationale:**
+  - The transition `NEW → CANCELLED` happens at most once (INV-O5, INV-I5), so the order's state already makes a retry safe.
+  - A stored identity, as in D41, would allow an exact response replay but require additional persistence without adding financial guarantees needed by cancellation.
+  - Refusing the repetition keeps AC-CN-03 and CS-05.
+- **Status:** Approved (2026-12-10). Resolves Q27. Applies D45 to cancellation.
+
 ## 2. Assumptions
 
 | Id | Assumption | Status |
@@ -374,7 +394,7 @@ These do not block the requirements. Each is decided in the Clarify step of the 
 | Id | Question | Recommendation |
 |---|---|---|
 | Q1 | Idempotency (D17, D32): how is the submission identity supplied? What is the response when an identity is reused with different content? What does a retry return? | **Resolved (2026-12-09): D41.** |
-| Q2 | Cancellation (D12): there is no authentication. Must a cancel request identify the user, and be refused when the order belongs to someone else? | Yes. |
+| Q2 | Cancellation (D12): there is no authentication. Must a cancel request identify the user, and be refused when the order belongs to someone else? | **Resolved (2026-12-10): D46.** |
 | Q3 | Input limits: limit prices or amounts with more than 2 decimals, and quantities, prices or amounts outside the storable ranges (DB8, DB9). Constraints from step 1.3: PostgreSQL silently rounds excess decimals in `NUMERIC(10, 2)`, so values must never reach persistence unvalidated (ADR 0006). Conversion to JSON numbers is verified value by value. 15 significant digits is the conservative reference limit (ADR 0002). | **Resolved (2026-12-09): D42.** |
 | Q4 | Latest `marketdata` row with a NULL `close`: is there no price, or is the latest non-null `close` used? | **Resolved (2026-12-07): D33.** |
 | Q5 | HALF_UP for negative values: are ties rounded away from zero? | **Resolved (2026-12-07): D34.** |
@@ -396,3 +416,8 @@ These do not block the requirements. Each is decided in the Clarify step of the 
 | Q21 | Order submission: status and body of a persisted order, `REJECTED` included. | **Resolved (2026-12-09):** `201 Created` for every persisted order, with the order in the body (submit-order spec). |
 | Q22 | Order submission: unknown fields and explicit `null` values. | **Resolved (2026-12-09):** both refused, with static errors that never echo the request (submit-order spec). |
 | Q23 | Order submission: a request whose media type is not JSON. | **Resolved (2026-12-09):** `415 unsupported-media-type`, including an absent `Content-Type` (submit-order spec). |
+| Q24 | Order cancellation: endpoint path and method. | **Resolved (2026-12-10):** `POST /users/{userId}/orders/{orderId}/cancel` (cancel-order spec). |
+| Q25 | Order cancellation: status and body of a successful cancellation. | **Resolved (2026-12-10):** `200 OK` with the cancelled order (cancel-order spec). |
+| Q26 | Order cancellation: the answer for an order of another user. | **Resolved (2026-12-10): D46.** |
+| Q27 | Order cancellation: a repeated cancellation, and retries after a failure. | **Resolved (2026-12-10): D47.** |
+| Q28 | Order cancellation: a request with a body (VAL-01). | **Resolved (2026-12-10):** the endpoint takes no body; any non-empty content is refused with a static error (cancel-order spec). |

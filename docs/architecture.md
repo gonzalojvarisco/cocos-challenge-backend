@@ -124,7 +124,7 @@ There is no `Order` entity class and no `Quantity` class (order-submission plan,
    7. `Clock.now()`, `assertStorableOrder`, insert the order, record its identity, then `assertValidSubmittedOrder` on the result before the `COMMIT`. The use case catches nothing: every failure rolls both writes back.
 3. `http`: after the commit, respond `201` with the order, including `REJECTED` ones. The status codes follow section 8.
 
-**Cancel order:** read the order only to learn its owner, and discard that read. Then `runForUser(owner)`: re-read the order under the lock, check the `NEW → CANCELLED` transition (INV-O5) and run the conditional update. Whether an `Order` entity models that transition is decided in the Cancel Order plan. If Q2 makes the request carry the user id, lock that user directly (ADR 0005 §2).
+**Cancel order:** the request carries the user id (D46), so `runForUser(userId)` locks that user directly, with no read before the lock (ADR 0005 §2). Under the lock, read the order by its id and that user, check the `NEW → CANCELLED` transition (INV-O5) and run the conditional update. Whether an `Order` entity models that transition is decided in the Cancel Order plan. The contract is in the [cancel-order spec](specs/cancel-order/spec.md).
 
 **Portfolio:** in one read-only snapshot (ADR 0005 §4), check that the user exists, then read the user's orders in chronological order, the instruments and the latest prices. Then `deriveAccountState`, `valuePortfolio` and the presenter (rounding, D27 and D34).
 
@@ -307,7 +307,6 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 
 | Id | Item | Where it is resolved |
 |---|---|---|
-| Q2 | Cancellation ownership | Clarify of Cancel Order |
 | Phase 3 hardening tasks | Development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use, instrument search under pool exhaustion, `statement_timeout` (section 14) | Phase 3 |
 | Neon migration | Q6 (console access), inspection immediately before migrating, backup and recovery including the migration history, pending migrations, then verifying the API against Neon (ADR 0003). Inspection of 2026-12-08: [docs/audits/neon-inspection.md](audits/neon-inspection.md) | Phase 3 |
 | Foundation review | Deferred findings, each with the step that resolves it | [docs/audits/foundation-review.md](audits/foundation-review.md) |
@@ -315,4 +314,4 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 | Search Instruments review | SR-01 and SR-02 resolved; no deferred findings | [docs/audits/search-instruments-review.md](audits/search-instruments-review.md) |
 | Submit Order review | SO-01 to SO-03 resolved (`65ae0f4`); SO-04 in Phase 3, within PF-02 | [docs/audits/submit-order-review.md](audits/submit-order-review.md) |
 
-Q4 and Q5 were resolved as D33 and D34; Q1 and Q3 as D41 and D42.
+Q4 and Q5 were resolved as D33 and D34; Q1 and Q3 as D41 and D42; Q2 as D46.
