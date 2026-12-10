@@ -12,11 +12,10 @@ This file evolves with the project. Update it as each step is approved.
 
 **Current status:**
 - Phase 1: completed (steps 1.1 to 1.4).
-- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Submit Order: implemented, verified and closed (`docs/specs/submit-order/implementation.md`; `docs/audits/submit-order-review.md`: SO-01 to SO-03 resolved, SO-04 deferred to Phase 3 within PF-02). Next feature: Cancel Order. Next step: Specify, which needs approval to start.
+- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Submit Order: implemented, verified and closed (`docs/specs/submit-order/implementation.md`; `docs/audits/submit-order-review.md`: SO-01 to SO-03 resolved, SO-04 deferred to Phase 3 within PF-02). Current feature: Cancel Order. Specify and Clarify approved (`docs/specs/cancel-order/spec.md`; Q2 and Q24 to Q28 resolved, D46 and D47). Next step: Plan, which needs approval to start.
 
 Pending:
-- Q2, resolved in the Clarify step of Cancel Order.
-- Cancel Order: its concurrency scenarios CS-04, CS-05, CS-13 and CS-16 (`docs/domain/invariants.md`), and VAL-01 for its endpoint.
+- Cancel Order: its concurrency scenarios CS-04, CS-05, CS-13 and CS-16 (`docs/domain/invariants.md`), and VAL-01 for its endpoint (decided in the spec; not implemented yet).
 - Deferred findings of the Foundation review (`docs/audits/foundation-review.md`), each in the step it names.
 - Deferred findings of the Portfolio review (`docs/audits/portfolio-review.md`): the `marketdata.close` part of PF-01 and PF-02, both in Phase 3. PF-02 also covers the order responses (SO-04).
 - Phase 3 tasks in `docs/architecture.md`, section 14: development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use, instrument search under pool exhaustion (`500`, not `503`), `statement_timeout`.
