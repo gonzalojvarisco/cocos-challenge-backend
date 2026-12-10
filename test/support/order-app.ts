@@ -23,12 +23,25 @@ import { silentLogger } from './silent-logger.js';
 
 export const ORDER_KEY = 'key-1';
 
-/** The application exactly as `main.ts` builds it, plus the test-only options. */
+/**
+ * The application exactly as `main.ts` builds it, plus the test-only options.
+ * `env` overrides configuration variables (pool size, timeouts), validated by
+ * `loadConfig` as in production.
+ */
 export function startOrderApplication(
   databaseUrl: string,
-  { logger = silentLogger(), ...options }: ApplicationOptions & { logger?: Logger } = {},
+  {
+    logger = silentLogger(),
+    env = {},
+    ...options
+  }: ApplicationOptions & { logger?: Logger; env?: Readonly<Record<string, string>> } = {},
 ): Application {
-  const config = loadConfig({ NODE_ENV: 'test', DATABASE_URL: databaseUrl, DB_POOL_MAX: '4' });
+  const config = loadConfig({
+    NODE_ENV: 'test',
+    DATABASE_URL: databaseUrl,
+    DB_POOL_MAX: '4',
+    ...env,
+  });
   return buildApplication(config, logger, options);
 }
 
