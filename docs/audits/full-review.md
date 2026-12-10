@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-10
 - **Reviewed state:** `main` at `f988fb0`, with a clean working tree before and after the review. Production code last changed in `b2e7c10` (H2), whose `npm run verify` passed with 1459 tests in 73 files ([hardening plan](../specs/hardening/plan.md), section 9). Every later commit changes documentation only.
-- **Status:** Report approved (2026-12-10). No blocking findings. No Critical, High or Medium findings, and no regression. FV-01, FV-02, FV-04 and FV-05 are approved for resolution in step V2 and **not yet resolved**. FV-03 is an accepted limitation.
+- **Status:** Report approved (2026-12-10). No blocking findings. No Critical, High or Medium findings, and no regression. FV-03 is an accepted limitation. Update of 2026-12-10 (V2): FV-01, FV-02, FV-04 and FV-05 resolved. FV-01, FV-04 and FV-05 change documentation and `.gitignore` only; FV-02 changes the unversioned `.env.neon` and its documentation, verified through both Neon connections, read-only.
 
 This document is the single source of the findings of the final review (`/engineering-review full`, step 3.4, V1 of the [hardening plan](../specs/hardening/plan.md)). Other documents point here instead of repeating them. A finding's status is updated here when it is resolved.
 
@@ -38,11 +38,11 @@ Severity scale: Critical, High, Medium, Low, Informational.
 
 | Id | Title | Category | Severity | Decision (2026-12-10) | Status |
 |---|---|---|---|---|---|
-| FV-01 | The README does not document how to run the API against Neon | Documentation, delivery | Low | Approved for resolution: document the command | Open: resolution in V2 |
-| FV-02 | The Neon connection strings use `sslmode=require`, which `pg` treats as `verify-full` | Configuration, TLS | Informational | Approved for resolution: explicit `sslmode=verify-full` on both Neon connections, keeping `channel_binding=require` | Open: resolution in V2 |
+| FV-01 | The README does not document how to run the API against Neon | Documentation, delivery | Low | Approved for resolution: document the command | Resolved in V2 |
+| FV-02 | The Neon connection strings use `sslmode=require`, which `pg` treats as `verify-full` | Configuration, TLS | Informational | Approved for resolution: explicit `sslmode=verify-full` on both Neon connections, keeping `channel_binding=require` | Resolved in V2 |
 | FV-03 | An error after the response headers were sent bypasses the log serializer | Security, logging | Informational | Accepted limitation: no change to production code | Accepted |
-| FV-04 | Current documents still refer to Phase 3 as pending | Documentation | Informational | Approved for resolution: update the current references, preserving historical records | Open: resolution in V2 |
-| FV-05 | `.claude/settings.local.json` is not ignored by Git | Secret hygiene | Informational | Approved for resolution: add it to `.gitignore` | Open: resolution in V2 |
+| FV-04 | Current documents still refer to Phase 3 as pending | Documentation | Informational | Approved for resolution: update the current references, preserving historical records | Resolved in V2 |
+| FV-05 | `.claude/settings.local.json` is not ignored by Git | Secret hygiene | Informational | Approved for resolution: add it to `.gitignore` | Resolved in V2 |
 
 ### FV-01 — How to run the API against Neon is not documented
 
@@ -50,7 +50,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 - **Evidence (by inspection):** the API reads only `DATABASE_URL`, while `.env.neon` holds `NEON_DATABASE_URL` and `MIGRATION_DATABASE_URL`. The README names both connections and points to the migrator's command, but gives no command for the API. The API check against Neon (M4, [neon-inspection.md](neon-inspection.md)) mapped the variable inside the container; that mapping is not documented.
 - **Impact:** whoever holds the connection strings cannot reproduce the check against Neon without guessing the mapping, and may pass a connection string as a command-line argument, against the project's handling of secrets.
 - **Recommendation:** a command like the migrator's, resolving the variable inside the container, for example `docker run --rm -p 127.0.0.1:3000:3000 --env-file .env.neon cocos-challenge-backend-api:latest sh -c 'DATABASE_URL="$NEON_DATABASE_URL" exec node --enable-source-maps dist/main.js'`. Documentation only.
-- **Resolution:** approved for V2, within E-01 (the final README). Not yet resolved.
+- **Resolution (V2):** the README, "Neon database", documents the command, with the variable resolved inside the container, and states that the local port must be free: another port is published if port 3000 is in use, for example by the Compose stack. Documentation only.
 
 ### FV-02 — `sslmode=require` on the Neon connections
 
@@ -68,7 +68,27 @@ Severity scale: Critical, High, Medium, Low, Informational.
   - a note in the README with the recommended form of the connection strings.
 
   Confirming the change against Neon needs a connection, which has its own authorization.
-- **Resolution:** approved for V2. Not yet resolved.
+- **Resolution (V2):**
+  - **Documentation:** the README, "Neon database"; [architecture.md](../architecture.md), section 11; and a note in [neon-inspection.md](neon-inspection.md).
+  - **Configuration:** `.env.neon` was changed, with the user's authorization, by a local script that never printed its content. Its checks:
+    - the file is ignored by Git;
+    - there was exactly one `sslmode=require` in each of the two variables, and none elsewhere;
+    - they were replaced with `sslmode=verify-full`, and the file was written in place;
+    - reverting only those two parameters gives the original bytes back, so every other component, parameter, line ending and permission is unchanged.
+  - **Check 1, without network** (a disposable container with no network, the API image, `pg` 8.23.1):
+    - both variables carry `sslmode=verify-full` and `channel_binding=require`, and neither carries `sslrootcert`, `uselibpqcompat`, `sslcert` or `sslkey`;
+    - they correspond: same scheme, user, password, endpoint apart from `-pooler`, port, database and parameters;
+    - `pg`'s parser enables TLS without disabling `rejectUnauthorized`, and emits no `sslmode` warning;
+    - a synthetic `sslmode=require` URL still emits it, which shows that the check detects it.
+  - **Check 2, read-only, through each connection, pooled and direct,** with `pg` configured as in the API (the connection string only):
+    - TLSv1.3 (`TLS_AES_256_GCM_SHA384`);
+    - the certificate chain verified (`authorized`, no authorization error);
+    - the SNI name and the certificate both match the connection host, and the certificate does not match an unrelated host name (negative control);
+    - `SELECT 1` in a `READ ONLY` transaction, then `ROLLBACK`, on PostgreSQL 18.7;
+    - no `sslmode` warning.
+
+    Only verdicts were printed: no URL, host, credential or message.
+  - **Channel binding** is still not used by `pg`: an accepted limitation, unchanged.
 
 ### FV-03 — Errors after the headers were sent bypass the log serializer
 
@@ -88,13 +108,13 @@ Severity scale: Critical, High, Medium, Low, Informational.
   - [search-instruments/plan.md](../specs/search-instruments/plan.md), line 209: compatibility of `pg_c_utf8` with Neon "is verified in Phase 3"; it was verified in step 3.3 (M4).
 - **Not affected:** the "Out of scope" lists of the feature plans, such as [submit-order/plan.md](../specs/submit-order/plan.md), section 15, are historical records; their final statuses are in [architecture.md](../architecture.md), section 14.
 - **Affected:** the documentation criterion of the hardening plan, section 6.2: no item left as "Phase 3" without a status.
-- **Resolution:** approved for V2, updating the current references and preserving the historical records. Not yet resolved.
+- **Resolution (V2):** the README status line is current; requirements.md states that the Postman collection was delivered in Phase 2; the search plan keeps its risk and adds a note on its verification in step 3.3. The historical records are unchanged. The final README remains part of E-01 (hardening plan, section 2).
 
 ### FV-05 — `.claude/settings.local.json` is not ignored
 
 - **Location:** `.gitignore`.
 - **Evidence:** `git check-ignore` does not cover `.claude/settings.local.json`. The file does not exist, and commits name their paths explicitly, so the likelihood is low.
-- **Resolution:** approved for V2: add the path to `.gitignore`. Not yet resolved.
+- **Resolution (V2):** `.gitignore` ignores `.claude/settings.local.json`. `git check-ignore` matches it, and `.claude/skills/engineering-review/SKILL.md` stays tracked and not ignored.
 
 ## Regressions and accepted limitations
 
@@ -234,18 +254,18 @@ Decision: FV-02. Channel binding in `pg` (`enableChannelBinding`) would need a c
 **Not executed, and why:**
 - `npm run verify`: reserved for V3; no code changed since its last passing run;
 - the clean clone of the delivery candidate and the Postman run: V3;
-- any connection to Neon: not authorized;
+- any connection to Neon during V1: not authorized. In V2, only the two read-only connections of FV-02 were made, with their own authorization;
 - mutation campaigns: not repeated (hardening plan, section 6.1).
 
 Behaviors described here without a reproduction were verified by inspection only.
 
 ## Pending
 
-- **V2:** FV-01, FV-02 (the `.env.neon` change is made by the user), FV-04 and FV-05, each approved; none is resolved yet.
+- **V2:** FV-01, FV-02, FV-04 and FV-05 resolved.
 - **V3, the final verification:**
   - `npm run verify`;
   - the clean clone of the delivery candidate;
   - the Postman Collection Runner, 96 tests expected per run.
 - **3.5:** the delivery and the push.
 
-**Recommendation:** proceed to the final verification once V2 is resolved.
+**Recommendation:** proceed to the final verification (V3).
