@@ -1,6 +1,6 @@
 # ADR 0006 — Baseline schema changes
 
-- **Status:** Accepted (2026-12-07). Updated on 2026-12-09 by the order-submission plan: migrations 0003 (finding PF-01) and 0004 (ADR 0007). Not implemented yet.
+- **Status:** Accepted (2026-12-07). Updated on 2026-12-09 by the order-submission plan: migrations 0003 (finding PF-01) and 0004 (ADR 0007). Implemented with order submission: `0003` in `6c14338`; the planned `0004` as two migrations, `0004` and `0005`, in `0f47bb1` (implementation note below).
 - **Date:** 2026-12-07
 - **Related:** DB1–DB9, A1, D2, D29, D33, D35, D38, D42, INV-O1, INV-O2, ADR 0002, ADR 0003, ADR 0004, ADR 0005, ADR 0007; finding PF-01 ([portfolio-review.md](../audits/portfolio-review.md))
 
@@ -123,7 +123,9 @@ ALTER TABLE orders ADD CONSTRAINT orders_price_check CHECK (price > 0 AND price 
 - **Compatibility:** the baseline has no `NaN` price. A pre-initialized database that had one would stop the migration explicitly; the inspection script counts such rows, as an aggregate, before any migration (ADR 0003).
 - **`marketdata.close`** admits `NaN` as well. The order flows treat it as invalid stored data (`500`, never "no price"). The future `close` constraint (D38, Phase 3) must exclude `NaN` with the same criterion.
 
-### Migration 0004 — `order_submissions` (ADR 0007)
+### Migrations 0004 and 0005 — `order_submissions` (ADR 0007)
+
+Approved as one migration, `0004`; implemented as two (implementation note at the end of this section).
 
 **On `orders`:** `orders_userid_id_key UNIQUE (userid, id)`.
 - **Purpose:** it is the target of the composite foreign key of `order_submissions`, so that an identity can only reference an order of its own user.
@@ -136,6 +138,8 @@ The table, its constraints and their alternatives are defined in ADR 0007.
 **Checks** exclude `NaN` from `order_submissions.amount` with the same criterion as migration 0003.
 
 **Collation:** the identity key is declared `COLLATE "C"`, so that its equality is byte-wise and independent of the database's default collation. Drizzle columns have no collation option, so the column is declared through a Drizzle custom type. A test asserts the resulting collation.
+
+**Implementation note (2026-12-09, order submission, unit 5).** drizzle-kit emits the composite foreign key before the unique constraint it references, which PostgreSQL refuses (`42830`). The change is therefore two generated migrations: `0004_orders_userid_id_key` (the unique constraint) and `0005_order_submissions` (the table, its checks and the foreign key). They were generated in two steps from `schema.ts`, and neither SQL file was edited by hand. Drizzle's migrator applies all pending migrations in one transaction; a test shows that a failure in `0005` leaves nothing of `0004` either. Recorded in the [order-submission plan](../specs/submit-order/plan.md), section 17 (DV-12), with the evidence in the [implementation record](../specs/submit-order/implementation.md).
 
 ### Not adopted
 

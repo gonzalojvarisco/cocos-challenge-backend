@@ -2,7 +2,8 @@
 
 - **Status:** Accepted (2026-12-09).
   - 2026-12-07: accepted conceptually; the identity is kept in a separate table.
-  - 2026-12-09: final design, approved with the [order-submission plan](../specs/submit-order/plan.md) (T6, T7, T8), after Q1 was resolved by D41. Not implemented yet.
+  - 2026-12-09: final design, approved with the [order-submission plan](../specs/submit-order/plan.md) (T6, T7, T8), after Q1 was resolved by D41.
+  - Implemented with order submission: storage in `0f47bb1` (unit 5), use case in `0be5e14` (unit 7), endpoint in `ac93a3d` (unit 8). The table is migration `0005`; the unique constraint it references, `0004` (ADR 0006).
 - **Date:** 2026-12-07; final design 2026-12-09
 - **Related:** D17, D18, D26, D32, D41, D45, INV-O5, INV-O6, INV-I1–INV-I4, CS-06, CS-14, CS-15, CS-17, ADR 0005, ADR 0006
 
@@ -49,7 +50,7 @@
 
 Option A, with the original status stored and the content compared by value.
 
-### Table (migration 0004, ADR 0006)
+### Table (migration 0005; its target constraint, migration 0004; ADR 0006)
 
 | Column | Type | Null | Meaning |
 |---|---|---|---|

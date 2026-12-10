@@ -1,6 +1,6 @@
 # Submit Order — Technical plan
 
-- **Status:** Approved (2026-12-09), including T1–T17 and the precisions approved in two review rounds (transaction lifecycle, referential integrity of `order_submissions`, result validation, HTTP validation, testing and mutations). Not implemented yet. Next step: Implement, which needs approval to start.
+- **Status:** Approved (2026-12-09), including T1–T17 and the precisions approved in two review rounds (transaction lifecycle, referential integrity of `order_submissions`, result validation, HTTP validation, testing and mutations). Implemented in units 1–9 (`a67756b` to `c889276`); the deviations approved during Implement are in section 17, and the evidence in [implementation.md](implementation.md). Next step: Verify (section 12). The feature is not closed.
 - **Baseline:** commit `6a6e0ac`; [spec.md](spec.md) (Approved).
 - **Scope:** how the approved specification is built. Rules are referenced by id (`D#`, `A#`, `INV-*`, `CS-*`, `AC-*`) and not restated.
 
@@ -858,3 +858,31 @@ Each item is checked before the code that depends on it. If one does not hold, t
 | The limitations of `JSON.parse` (D42) | Accepted |
 | `datetime` is not monotonic across processes or clock adjustments (D35) | Accepted; ties broken by `id` |
 | A query started without `await` inside `work` cannot be stopped by the binding | `no-floating-promises` and `no-misused-promises` are already errors (section 5) |
+
+## 17. Deviations approved during Implement
+
+Sections 1–16 keep the plan as approved before Implement. The adjustments below were each presented and approved during the unit they belong to; they are recorded here, not folded back into the sections they change. Evidence, findings and mutations are in [implementation.md](implementation.md).
+
+| # | Unit | Plan reference | Deviation | Reason |
+|---|---|---|---|---|
+| DV-01 | 3 | Section 5, phase `begin` | A failed `BEGIN` always discards the connection | pg reports the query error before the server's `ReadyForQuery`, so the status is not reliable at that point |
+| DV-02 | 3 | Section 5 | After `BEGIN`, the status must be `'T'`; otherwise `TransactionStateError` | Confirms that the transaction opened before any work runs |
+| DV-03 | 3 | Section 5, phase `commit`; section 10, "Termination before the commit" | A lease already `broken` before the commit sends no `COMMIT` and ends in `ConnectionLostError` (500), not `CommitOutcomeUnknownError` | Nothing can have been committed; the outcome is known. Still `500` (D45's closed list) |
+| DV-04 | 3 | Section 5, phase `commit` | Status `'I'` before `COMMIT` is `TransactionStateError` (500) | V7 showed that `COMMIT` with no open transaction answers the tag `COMMIT`: the work ended the transaction itself, and its effects are not ours to confirm |
+| DV-05 | 3 | Section 5, confirmed rollback | Also required: status `'T'` or `'E'` before `ROLLBACK`, and a lease not `broken`. A `broken` lease sends no `ROLLBACK` | Finding U3-01: a `ROLLBACK` after the work ended the transaction answers `ROLLBACK` and undoes nothing |
+| DV-06 | 3 | T2, section 4 | Names as built: `TransactionLifecycle.run(begin, work)`, `BEGIN_READ_COMMITTED`, `BEGIN_READ_ONLY_SNAPSHOT`, `DatabaseConnection.transactions`, `createApplicationDatabase`, the `DbTransaction` type. The three timeouts are bounded to 1..2147483647 ms | Naming; the upper bound is the largest value the timers and PostgreSQL accept |
+| DV-07 | 3 | Section 13 | The portfolio specification was updated in unit 3: `503 temporarily-unavailable` when no connection is obtained | The behavior changed in that unit (T2) |
+| DV-08 | 3 | Section 5 | Infrastructure errors `TransactionStateError`, `ConnectionLostError`, `RollbackFailedError`, `CommitOutcomeUnknownError` and `CommitRolledBackError`; the lease logs only the first error of a connection | pg may report one disconnection twice |
+| DV-09 | 4 | T4, section 4 | `asLockConflict` maps `55P03`/`40P01` inside the runner's work; `TransactionLifecycle` is unchanged. Only a pg `DatabaseError`, or a `DrizzleQueryError` directly around one, is recognized; causes are not searched further | Application and lifecycle errors are never reclassified, whatever their causes hold; the lifecycle rethrows only after a confirmed rollback |
+| DV-10 | 4 | T3 | `DB_LOCK_TIMEOUT_MS` gets the same upper bound as the other timeouts | A larger value is not a valid `lock_timeout` |
+| DV-11 | 3, 4 | Section 10 | The deadlock test lives in `drizzle-transaction-runner.test.ts`, where `TemporarilyUnavailableError` is produced. Additional files: `lock-conflict.test.ts`, `portfolio-availability.test.ts`, `submission-row-mapping.test.ts` | The mapping belongs to the runner (DV-09) |
+| DV-12 | 5 | T8, section 7, unit 5 | Two migrations: `0004_orders_userid_id_key` (the unique constraint) and `0005_order_submissions` (the table). Generated in two steps from `schema.ts`; neither SQL file edited by hand | V2: drizzle-kit emits the composite foreign key before the unique constraint it needs, which PostgreSQL refuses (`42830`). The migrator applies both in one transaction (U5-01) |
+| DV-13 | 5 | T11 (unit 6) | `OrderType`, `parseOrderType` and `TradeSide` arrived in unit 5 | The repositories of unit 5 need them |
+| DV-14 | 5 | Section 7 | `toNumericText` and `toIntegerColumn` in `repositories/column-values.ts`, instead of `formatHundredths` | Exact conversions for the `NUMERIC` and `INTEGER` columns, shared by the order and submission repositories; an integer out of range is `UnrepresentableValueError` |
+| DV-15 | 5 | Unit 5 | The inspection script tells `PENDING (migration X)` from `MISSING (migration X applied)`, and reports `MISSING NOT NULL` and `DEFINITION DIFFERS` | Finding U5-02 |
+| DV-16 | 6 | T11 | `checkComputedQuantity` (`valid`, `zero`, `above-maximum`); `financial-consistency.ts` reuses `availableShares`; `EvaluatedStatus` names the three statuses | The quantity limits stay in the domain; one definition of available shares |
+| DV-17 | 7 | T12, section 4 | `SubmittedOrder`, `assertValidSubmittedOrder` and `InvalidSubmittedOrderError` live in `application/use-cases/submitted-order.ts`; the error is internal (generic `500`) | A failed check is a bug, not a client error |
+| DV-18 | 8 | T15 | The order path formatter is `formatSubmitOrderPath`, a `PathFormatter` passed to `parseRequest` | Naming |
+| DV-19 | 9 | Section 10, synchronization rules | N-request scenarios also observe the lock queue, rooted at the holder: only the first waiter is blocked by the holder itself, the rest by the waiters ahead (U9-F01). Helpers in `test/support/order-sync.ts`; `startOrderApplication` takes configuration overrides | Observed PostgreSQL behavior (tuple-lock queue). Each suite sets its pool size and timeouts (for example `DB_POOL_MAX=1` for pool exhaustion) |
+| DV-20 | 9 | Section 10, "Pool state" | Pool state (`totalCount`, `idleCount`) is asserted in the integration tests of the lifecycle and the runners, not after each HTTP path | The functional tests observe outcomes through HTTP and independent queries |
+| DV-21 | 9, 10 | Section 12 | Commit messages: unit 9 `test(orders): verify concurrency and transactional failures`; unit 10 `docs(orders): consolidate order submission implementation` | Approved with each unit |

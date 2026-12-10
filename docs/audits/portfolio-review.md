@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-08
 - **Reviewed state:** `main` at `69a92d5`, with a clean working tree. Portfolio commits: `dfe3607`, `d37f45b`, `09534b5`, `09ebbfd`, `69a92d5`.
-- **Status:** Report approved. No blocking findings. PF-01 and PF-02 deferred, PF-03 and PF-04 resolved at the close of the feature, PF-05 accepted.
+- **Status:** Report approved. No blocking findings. PF-01 and PF-02 deferred, PF-03 and PF-04 resolved at the close of the feature, PF-05 accepted. Update of 2026-12-09: PF-01 resolved for `orders.price` by order submission (`6c14338`); its `marketdata.close` part stays deferred to Phase 3.
 
 This document is the single source of the review's findings. Other documents point here instead of repeating them. A deferred finding is checked in the step its "Resolution" names, and its status is updated here when it is resolved.
 
@@ -26,7 +26,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 
 | Id | Title | Category | Severity | Resolution | Status |
 |---|---|---|---|---|---|
-| PF-01 | `CHECK (price > 0)` admits `NaN`; such an order makes the user's portfolio fail with 500 permanently | Persistence, data integrity | Low | Order submission: its migrations, with TEST-02 and the update of ADR 0006. The `marketdata.close` constraint: Phase 3, with D38 | Deferred |
+| PF-01 | `CHECK (price > 0)` admits `NaN`; such an order makes the user's portfolio fail with 500 permanently | Persistence, data integrity | Low | Order submission: its migrations, with TEST-02 and the update of ADR 0006. The `marketdata.close` constraint: Phase 3, with D38 | `orders.price`: resolved in `6c14338`. `marketdata.close`: deferred |
 | PF-02 | Responses with financial data carry no `Cache-Control`, and carry a weak `ETag` | Security (OWASP API8) | Low | Phase 3, as a cross-cutting HTTP security decision | Deferred |
 | PF-03 | Stale status lines in the spec and the plan | Documentation | Low | Close of the portfolio feature | Resolved |
 | PF-04 | The functional test of AC-PF-27 reaches the 500 through `cashBalance`, not `marketValue` | Testing | Informational | Close of the portfolio feature: test names or comments only | Resolved |
@@ -44,6 +44,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 - **Recommended correction:** a migration that excludes `NaN`, for example `CHECK (price > 0 AND price <> 'NaN')` (PostgreSQL treats every `NaN` as equal); the same criterion for the future `close` constraint; correct the repository comment and record the limitation in ADR 0006.
 - **Regression test:** in `test/integration/persistence/migrations.test.ts`, an insert with a `NaN` price fails with `23514`.
 - **Decision:** Deferred. Resolved during order submission, with the migrations of that feature, TEST-02 and the update of ADR 0006. The `marketdata.close` constraint is evaluated in Phase 3, with D38.
+- **Resolution (`orders.price`, order submission unit 2, `6c14338`):** migration `0003_orders_price_not_nan` redefines `orders_price_check` as `price > 0 AND price <> 'NaN'::numeric`, under the same name; the repository comment is corrected; ADR 0006 records the change. Tests: a `NaN` price, also spelled in lowercase and through an update, fails with `23514`; a database at `0002` holding a `NaN` price refuses `0003` and is left unchanged; one without it migrates with its data intact. The inspection script counts `NaN` prices before a migration. To be reviewed again in the Verify step of order submission. Not applied to Neon yet (Phase 3).
 
 ### PF-02 — No `Cache-Control` on financial responses
 

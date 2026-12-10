@@ -1,6 +1,6 @@
 # ADR 0002 — Money and quantity arithmetic
 
-- **Status:** Accepted (2026-12-07): option A. Implementation note on the JSON number check added (2026-12-08, Q14). Implementation note on HTTP inputs added (2026-12-09, Q3, D42).
+- **Status:** Accepted (2026-12-07): option A. Implementation note on the JSON number check added (2026-12-08, Q14). Implementation note on HTTP inputs added (2026-12-09, Q3, D42). The quantity representation aligned with the implementation of order submission (2026-12-09): no `Quantity` class.
 - **Date:** 2026-12-07
 - **Related:** D7, D16, D27, D28, D34, D42, INV-N1–INV-N4, DB8, DB9, Q3, Q14
 
@@ -40,7 +40,7 @@ Option A, encapsulated in `src/domain/shared/`. No other layer performs monetary
   - a zero denominator, including division by a zero fraction, throws a domain error. The domain never asks for it: cost bases are > 0 for listed positions (INV-P5, D37).
 
 - **`Money`:** an immutable class holding `bigint` cents. It provides `add`, `subtract`, `multiply(quantity)`, comparisons and parsing from a decimal string with at most 2 decimals.
-- **`Quantity`:** a positive integer, held as `bigint` in arithmetic.
+- **Quantities:** positive integers held as plain `bigint`, with explicit ranges: D42 at the HTTP boundary, `MAX_ORDER_SIZE` before an order is stored. There is no `Quantity` class (order-submission plan, T11).
 - **`Fraction`:** `bigint` numerator and denominator, reduced by their gcd. It is used for the average cost and the return.
 - **One rounding function:** `roundHalfUp(fraction, 2)`, applied only by the response presenters. HALF_UP rounds half away from zero, so −0.125 becomes −0.13 (D34).
 - **floor(amount / price):** integer division of cents, `amountCents / priceCents` in `bigint`. That is exact, so 0.30 / 0.10 gives 3.

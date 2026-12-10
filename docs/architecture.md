@@ -1,6 +1,6 @@
 # Architecture
 
-- **Status:** Approved (step 1.3, 2026-12-07). ADR 0003 was verified in practice in step 1.4. ADR 0007 was finalized with the [order-submission plan](specs/submit-order/plan.md) (2026-12-09), which also updated ADR 0005 and ADR 0006. Their order-submission decisions are approved but not implemented yet; this document is brought in line with them as each unit is implemented (plan, section 13).
+- **Status:** Approved (step 1.3, 2026-12-07). ADR 0003 was verified in practice in step 1.4. ADR 0007 was finalized with the [order-submission plan](specs/submit-order/plan.md) (2026-12-09), which also updated ADR 0005 and ADR 0006. Their order-submission decisions are implemented (plan units 1–9, `a67756b` to `c889276`), and this document describes them as built; the deviations approved during Implement are in the plan, section 17, and the evidence in the [implementation record](specs/submit-order/implementation.md). Order submission is pending its Verify step.
 - **Date:** 2026-12-07
 
 This document describes how the system is built to meet [requirements.md](requirements.md) and [domain/invariants.md](domain/invariants.md). Business rules are referenced by id (`D#`, `A#`, `INV-*`) and not restated. Significant decisions have their own ADR in [adr/](adr/), with alternatives and trade-offs. This document summarizes them.
@@ -13,7 +13,7 @@ This document describes how the system is built to meet [requirements.md](requir
 | [0004](adr/0004-derived-account-state.md) | Account state derived on demand; no materialized tables | Accepted |
 | [0005](adr/0005-concurrency-control-and-transactions.md) | Per-user row lock in `READ COMMITTED` transactions; `REPEATABLE READ READ ONLY` portfolio reads; transaction-local lock timeout | Accepted |
 | [0006](adr/0006-baseline-schema-changes.md) | Integrity constraints, composite index, deterministic order; seed data untouched | Accepted |
-| [0007](adr/0007-idempotency-storage.md) | Separate `order_submissions` table: the original status, value comparison against the joined order, a composite foreign key to the user's order | Accepted (2026-12-09); not implemented yet |
+| [0007](adr/0007-idempotency-storage.md) | Separate `order_submissions` table: the original status, value comparison against the joined order, a composite foreign key to the user's order | Accepted (2026-12-09); implemented (migrations `0004` and `0005`) |
 | [0008](adr/0008-logging.md) | `pino` for structured logging | Accepted |
 
 ## 1. Layers
@@ -33,30 +33,35 @@ The dependency rule is enforced with an ESLint import restriction (ADR 0001).
 ```
 src/
   domain/
-    shared/          money.ts, quantity.ts, fraction.ts, rounding.ts, domain-error.ts
-    order/           order.ts (entity), order-attributes.ts (side/type/status unions),
-                     evaluate-order.ts, quantity-from-amount.ts
+    shared/          money.ts, fraction.ts, rounding.ts, domain-error.ts
+    order/           order-attributes.ts (side/type/status unions and parsers),
+                     order-evaluation.ts (quantity, decision, storable limits)
     account/         account-state.ts (cash, reservations, holdings, cost basis),
                      financial-consistency.ts
     portfolio/       value-portfolio.ts
     instrument/      instrument.ts, latest-price.ts
   application/
     ports/           user-repository.ts, instrument-repository.ts, instrument-search.ts,
-                     market-data-repository.ts, order-repository.ts, order-submission-repository.ts,
-                     read-transaction-runner.ts, transaction-runner.ts, clock.ts
-    use-cases/       get-portfolio.ts, search-instruments.ts, submit-order.ts, cancel-order.ts
+                     market-data-repository.ts, order-repository.ts, order-writer.ts,
+                     order-submission-repository.ts, read-transaction-runner.ts,
+                     transaction-runner.ts, clock.ts
+    use-cases/       get-portfolio.ts, search-instruments.ts, submit-order.ts,
+                     submitted-order.ts (the result and its pre-commit check);
+                     cancel-order.ts arrives with Cancel Order
     errors/          application-errors.ts
   infrastructure/
     config/          env.ts
-    logging/         logger.ts
+    logging/         logger.ts, error-serializer.ts
     clock/           system-clock.ts
-    persistence/     database.ts, schema.ts, migrator.ts, drizzle-read-transaction-runner.ts,
-                     drizzle-transaction-runner.ts,
-                     repositories/ (transaction-binding.ts, drizzle-*-repository.ts,
-                                    drizzle-instrument-search.ts)
+    persistence/     database.ts, schema.ts, migrator.ts, transaction-lifecycle.ts,
+                     drizzle-read-transaction-runner.ts, drizzle-transaction-runner.ts,
+                     repositories/ (transaction-binding.ts, column-values.ts,
+                                    drizzle-*-repository.ts, drizzle-instrument-search.ts)
   http/
-    app.ts           Express app factory (receives the use cases)
+    app.ts           Express app factory (receives the routers)
     routes/  controllers/  schemas/  presenters/  middlewares/
+                     schemas/user-id-schema.ts is shared by the portfolio and order routes;
+                     middlewares/require-json-media-type.ts guards the order route
   composition-root.ts
   main.ts
   migrate.ts         entry point of the one-off migration run
@@ -78,8 +83,11 @@ test/
 | `Instrument`, `isCashInstrument(instrument)` | Read-only type; pure function | Identification and type; the cash instrument is the one whose type is exactly `MONEDA` (D39) | INV-O3, INV-P5 |
 | `latestPrice(close)` | Pure function | The latest `close` is a price only if it is positive (D33, D38) | INV-P5, INV-P6 |
 | `deriveAccountState(orders)` | Pure function | Folds the orders chronologically into the cash balance, reservations, holdings and weighted average cost (A6, D2, D3, D37) | INV-B3, INV-B4, INV-B5, INV-P1 |
-| `quantityFromAmount(amount, price)` | Pure function | floor(amount / price) | INV-M2, INV-N2 |
-| `evaluateOrder(intent, state)` | Pure function | Decides `FILLED`, `NEW` or `REJECTED`, using the D30 "reduces" rule | INV-B1, INV-B2, INV-B6, INV-O4 |
+| `quantityFromAmount(amount, price)` | Pure function | floor(amount / price), exact in `bigint` cents (D7, D44) | INV-M2, INV-N2 |
+| `checkComputedQuantity(quantity)` | Pure function | `valid`, `zero` or `above-maximum` for a quantity computed from an amount; the use case answers `422` for the last two (D9, D42) | INV-O1 |
+| `evaluateOrder(order, state)` | Pure function | Decides `FILLED`, `NEW` or `REJECTED`: a `BUY` on its effective cost against the available cash, a `SELL` against the available shares, equality sufficing, using the D30 "reduces" rule | INV-B1, INV-B2, INV-B6, INV-O4 |
+| `assertStorableOrder(size, price)` | Pure function | Size and price within the stored ranges (`MAX_ORDER_SIZE`, `MAX_PRICE_CENTS`) before the insert | INV-O1 |
+| `availableCash(state)`, `availableShares(state, instrumentId)` | Pure functions | Balances net of reservations (D3); shared by the evaluation and the financial-consistency check | INV-B1, INV-B2 |
 | `detectFinancialInconsistency(state)` | Pure function | D31 | INV-P6 |
 | `valuePortfolio(state, instruments, closes)` | Pure function | Positions, total value, return, partial valuation (D1, D4–D6, D38, D39) | INV-P5, INV-P6 |
 
@@ -95,8 +103,8 @@ There is no `Order` entity class and no `Quantity` class (order-submission plan,
 |---|---|---|
 | `GetPortfolio` | `ReadTransactionRunner`, which provides `UserRepository`, `OrderRepository`, `InstrumentRepository` and `MarketDataRepository` bound to the transaction | One `REPEATABLE READ READ ONLY` transaction shared by all its queries, without a user lock (ADR 0005 §4) |
 | `SearchInstruments` | `InstrumentSearch`, implemented on the general client | None: one statement in autocommit (search plan, T1 and T2) |
-| `SubmitOrder` | `TransactionRunner` (which provides the transactional repositories), `Clock` | Per-user lock |
-| `CancelOrder` | `OrderRepository`, `TransactionRunner` | Per-user lock |
+| `SubmitOrder` | `TransactionRunner`, which provides `InstrumentRepository`, `MarketDataRepository`, `OrderRepository` with `OrderWriter`, and `OrderSubmissionRepository` bound to the transaction; `Clock` | Per-user lock, `READ COMMITTED` (ADR 0005); identity and order written in that transaction (ADR 0007) |
+| `CancelOrder` (Cancel Order, not built yet) | `OrderRepository`, `TransactionRunner` | Per-user lock |
 
 `ReadTransactionRunner.runReadOnly(work)` (`application/ports/read-transaction-runner.ts`) is the only way to read the portfolio. Its implementation, `DrizzleReadTransactionRunner`, creates the repositories inside the transaction, bound to it through a `TransactionBinding` that is closed when the transaction ends; no portfolio repository is bound to the general client (portfolio plan, T1).
 
@@ -104,17 +112,17 @@ There is no `Order` entity class and no `Quantity` class (order-submission plan,
 
 ## 5. Main flows
 
-**Submit order**
-1. `http`: validate the body with zod (shape, types, the combination of quantity and amount, the LIMIT price rule) and build the command. Monetary inputs become `Money`.
+**Submit order** (`POST /users/{userId}/orders`; the step-by-step flow is in the [order-submission plan](specs/submit-order/plan.md), section 6)
+1. `http`: `requireJsonMediaType` (`415`), then path, `Idempotency-Key` and body validated together with zod (`submitOrderRequestSchema`, `formatSubmitOrderPath`), building the typed command. Monetary inputs become `Money`.
 2. `SubmitOrder` → `runForUser(userId)`. Inside the transaction:
-   1. Lock the user. If the user does not exist, the result is not found.
-   2. Look up the submission identity (D41).
-   3. Load the instrument: if it does not exist, not found; if it is `MONEDA`, an invalid request.
-   4. Determine the execution price: for MARKET, the latest price, and an invalid request if there is none (D10); for LIMIT, the limit price.
-   5. Compute the quantity from the amount if needed. Zero shares is an invalid request (D9).
+   1. Lock the user. If the user does not exist, `404`.
+   2. Look up the identity (D41): the same content is the replay, rebuilt from the identity and its joined order with no other read or write; different content is `409`.
+   3. Load the instrument: if it does not exist, `404`; if it is `MONEDA`, `422`.
+   4. Determine the execution price: for MARKET, the latest price, and `422` if there is none (D10); for LIMIT, the limit price.
+   5. The quantity: given, or `quantityFromAmount` checked by `checkComputedQuantity` (`422` for zero or above the maximum; D9).
    6. Load the user's orders, then `deriveAccountState` and `evaluateOrder`.
-   7. Build the new order with `Clock.now()`, then insert the order and its submission record. The detailed flow, approved and not implemented yet, is in the [order-submission plan](specs/submit-order/plan.md), section 6.
-3. `http`: respond with the order, including `REJECTED` ones. The status codes follow section 8.
+   7. `Clock.now()`, `assertStorableOrder`, insert the order, record its identity, then `assertValidSubmittedOrder` on the result before the `COMMIT`. The use case catches nothing: every failure rolls both writes back.
+3. `http`: after the commit, respond `201` with the order, including `REJECTED` ones. The status codes follow section 8.
 
 **Cancel order:** read the order only to learn its owner, and discard that read. Then `runForUser(owner)`: re-read the order under the lock, check the `NEW → CANCELLED` transition (INV-O5) and run the conditional update. Whether an `Order` entity models that transition is decided in the Cancel Order plan. If Q2 makes the request carry the user id, lock that user directly (ADR 0005 §2).
 
@@ -128,16 +136,17 @@ There is no `Order` entity class and no `Quantity` class (order-submission plan,
 - **Baseline and migrations:** ADR 0003.
 - **Transactions:** a `READ COMMITTED` transaction that locks the `users` row first, then reads, validates and writes, all in the same transaction (ADR 0005).
   - Locks are always acquired in the same order, which prevents lock-order deadlocks between this system's transactions. Deadlocks are not ruled out absolutely; PostgreSQL detects them and aborts one transaction, which is rolled back.
-  - Lock waits are bounded by a transaction-local lock timeout from `DB_LOCK_TIMEOUT_MS` (default 5000 ms). It is set with `SELECT set_config('lock_timeout', $1, true)` inside an explicitly managed transaction lifecycle (ADR 0005 §5 and §6; approved 2026-12-09, not implemented yet).
-  - A lock timeout or a deadlock rolls back the whole transaction and is reported as a retryable 503 (D36). There are no automatic retries.
+  - Lock waits are bounded by a transaction-local lock timeout from `DB_LOCK_TIMEOUT_MS` (default 5000 ms). It is set with `SELECT set_config('lock_timeout', $1, true)` inside an explicitly managed transaction lifecycle (ADR 0005 §5 and §6).
+  - A lock timeout or a deadlock rolls back the whole transaction and is reported as a retryable 503 (D36) only after the rollback is confirmed. There are no automatic retries.
+- **Transaction lifecycle (`transaction-lifecycle.ts`, PERS-02):** both runners issue `BEGIN`, `COMMIT` and `ROLLBACK` themselves on a connection held by a `ConnectionLease`, instead of Drizzle's `transaction()`. The lease listens for connection errors from the moment of checkout, and the connection returns to the pool only after a verified commit or a confirmed rollback; otherwise it is discarded. A failure in the commit phase is never `503`. Phases and outcomes: ADR 0005 §6; the order-submission plan, section 5, and its section 17 for the adjustments made during Implement.
+- **Pool waits:** bounded by `DB_CONNECTION_TIMEOUT_MS`; the server ends a session left idle inside a transaction after `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` (section 10).
 - **Portfolio reads:** every query runs in one `REPEATABLE READ READ ONLY` transaction, without a user lock (ADR 0005 §4).
 - **Schema changes (ADR 0006):**
   - `CHECK` and `NOT NULL` constraints on `orders`.
   - A composite index `orders (userid, datetime, id)`.
   - `NOT NULL` and `UNIQUE (instrumentid, date)` on `marketdata`.
-  - Approved, not implemented yet:
-    - migration 0003: order prices exclude `NaN` (PF-01);
-    - migration 0004: `UNIQUE (userid, id)` on `orders` and the `order_submissions` table (ADR 0006, ADR 0007, D41).
+  - Migration `0003`: order prices exclude `NaN` (PF-01).
+  - Migration `0004`: `UNIQUE (userid, id)` on `orders`; migration `0005`: the `order_submissions` table, with its composite foreign key to that constraint (ADR 0006, ADR 0007, D41). They are separate because drizzle-kit emits the foreign key before the constraint it needs (plan, section 17, DV-12); the migrator applies pending migrations in one transaction.
 - **Chronological order of orders:** `datetime ASC, id ASC` (D35). It is deterministic even when timestamps are equal. The limitation if the clock goes backwards is documented in D35.
 - **No silent rounding:** values are validated (at most 2 decimals, within range) before they reach `NUMERIC(10, 2)`, which would otherwise round them silently (ADR 0006, D42).
 - **Sequences:** test fixtures never insert explicit ids. Truncation uses `RESTART IDENTITY` (ADR 0006).
@@ -169,8 +178,8 @@ ADR 0002 (Accepted). In short:
 | Invalid request (business) | `MONEDA` instrument, zero shares or more than can be stored, MARKET without price | 422 |
 | Not found | Unknown user, instrument or order | 404 |
 | Conflict | Cancelling a non-`NEW` order; identity reuse with different content (D41) | 409 |
-| Temporarily unavailable | Lock timeout or deadlock: technical, never a `REJECTED` order (D36, D45, ADR 0005 §5) | 503, retryable; logged without exposing internals |
-| Unexpected | Anything else | 500, generic body, logged with its stack |
+| Temporarily unavailable | No database connection obtained (PERS-02); a lock timeout or deadlock with a confirmed rollback. Technical, never a `REJECTED` order (D36, D45, ADR 0005 §5 and §6) | 503, retryable, without `Retry-After` (API-01); logged without exposing internals |
+| Unexpected | Anything else, including every commit-phase failure, a `BEGIN` failure, a connection lost before the commit and an unconfirmed rollback: the outcome may be unknown (D45) | 500, generic body, logged with its stack |
 
 **Error response format: RFC 9457 Problem Details** (`application/problem+json`). Approved. It carries `type`, `title`, `status` and `detail`, plus extensions such as `code` and `errors`. The final status codes and bodies are fixed in each feature spec.
 
@@ -185,7 +194,7 @@ ADR 0008 (Accepted). In short:
 
 ## 10. Configuration
 
-- **Environment variables:** `NODE_ENV`, `PORT`, `DATABASE_URL`, `DB_POOL_MAX`, `LOG_LEVEL` and `DB_LOCK_TIMEOUT_MS` (default 5000). They are validated with zod at startup, and the process fails fast on invalid configuration.
+- **Environment variables:** `NODE_ENV`, `PORT`, `DATABASE_URL`, `DB_POOL_MAX`, `LOG_LEVEL`, `DB_LOCK_TIMEOUT_MS` (default 5000), `DB_CONNECTION_TIMEOUT_MS` (default 5000) and `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` (default 10000). The three timeouts are milliseconds from 1 to 2147483647. They are validated with zod at startup, and the process fails fast on invalid configuration.
 - **Local `.env` file:** loaded with Node's native `--env-file-if-exists`, so `dotenv` is not needed. A `.env.example` is committed; `.env` is ignored.
 - **Single reader:** configuration is read once, in the composition root, and passed down explicitly.
 
@@ -222,7 +231,7 @@ ADR 0008 (Accepted). In short:
 
 - **Container lifecycle:** one container per test run, started in the Vitest global setup. It runs the baseline, then the migrations, and the data is truncated before each test (ADR 0003). Database tests run serially at first.
 - **Concurrency scenarios:** they launch parallel requests (`Promise.all`) over separate pool connections and assert the invariants on the final state.
-- **Fault scenarios:** a test-specific composition root wraps a repository so that it throws inside the transaction (CS-10, CS-16).
+- **Fault scenarios:** `buildApplication` takes one test-only hook, `decorateTransactionRunner`, so that tests use the real wiring while injecting failures, pausing a request before its commit with the lock held, or losing a response after the commit (order-submission plan, T16). Real connection failures use `pg_terminate_backend`, and a lost commit confirmation uses a test-only TCP proxy (`test/support/commit-ack-proxy.ts`, plain connections only). Lock waits are observed in `pg_stat_activity` and `pg_blocking_pids` (`test/support/order-sync.ts`), never with fixed sleeps. Cancellation faults (CS-16) arrive with Cancel Order.
 - **Test data:** builders in `test/support` create users, instruments, prices and orders. No test reads the seed.
 - **Naming:** test names include the acceptance criterion or scenario id (`AC-OR-05`, `CS-04`).
 
@@ -278,12 +287,13 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 - **Docker base images:** `node:24-alpine` and `postgres:18` follow the latest minor release of each major version. For reproducibility, evaluate pinning them to exact versions or digests. Step 1.4 was verified with Node.js 24.23.0 and PostgreSQL 17.12, and the PostgreSQL 18 alignment with 18.7 (README, "Verified environment").
 - **Wording of ADR 0006 on index use (recorded by the portfolio plan, T5):** ADR 0006 states that the composite index `orders (userid, datetime, id)` serves the filter and the order "with no sort step", and that the index of `UNIQUE (instrumentid, date)` serves the latest-price lookup. The queries are written so that PostgreSQL *can* use those indexes; whether it does, and whether it avoids a sort, is the planner's decision. Reword the ADR as a design intent, not a guarantee. Documentation only: no code or schema change.
 - **Portfolio review findings (recorded in the portfolio Verify step):** PF-02 (`Cache-Control` on financial responses) and the `marketdata.close` part of PF-01 (`NaN` in `CHECK` constraints, with D38). Evidence, correction and status: [docs/audits/portfolio-review.md](audits/portfolio-review.md).
+- **Order-submission limitations (recorded in its Implement step):** instrument search runs on the general client, so with an exhausted pool it answers `500` after `DB_CONNECTION_TIMEOUT_MS`, not `503`; `statement_timeout` is not set. Both are revisited here (order-submission plan, sections 15 and 16; [implementation record](specs/submit-order/implementation.md), section 7).
 
 ## 15. Invariant coverage
 
 | Invariants | Guaranteed by |
 |---|---|
-| INV-O1–INV-O5 | Domain functions (`evaluateOrder` and the storable-order checks of the order-submission plan, T11 and T12), zod schemas, database constraints (ADR 0006) |
+| INV-O1–INV-O5 | Domain functions (`evaluateOrder`, `checkComputedQuantity`, `assertStorableOrder`), `assertValidSubmittedOrder` before the commit (order-submission plan, T11 and T12), zod schemas, database constraints (ADR 0006) |
 | INV-O6 | Repositories expose only inserts and the conditional status update; no delete |
 | INV-B1–INV-B6, INV-M1–INV-M4 | `evaluateOrder` and `deriveAccountState`, inside the per-user transaction |
 | INV-P1, INV-P5, INV-P6 | `deriveAccountState`, `valuePortfolio`, `detectFinancialInconsistency` |
@@ -298,11 +308,11 @@ Phase 3 checks for upstream releases that drop the vulnerable versions, and upgr
 | Id | Item | Where it is resolved |
 |---|---|---|
 | Q2 | Cancellation ownership | Clarify of Cancel Order |
-| Phase 3 hardening tasks | Development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use (section 14) | Phase 3 |
+| Phase 3 hardening tasks | Development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use, instrument search under pool exhaustion, `statement_timeout` (section 14) | Phase 3 |
 | Neon migration | Q6 (console access), inspection immediately before migrating, backup and recovery including the migration history, pending migrations, then verifying the API against Neon (ADR 0003). Inspection of 2026-12-08: [docs/audits/neon-inspection.md](audits/neon-inspection.md) | Phase 3 |
-| Submit Order implementation | Units 1–10 and the verifications V1–V9 of the plan. ADR 0007 is final (Accepted 2026-12-09) | [Order-submission plan](specs/submit-order/plan.md), sections 12 and 14 |
+| Submit Order | Implemented (units 1–9) and documented (unit 10). Pending: Verify (`/engineering-review submit-order`) and the Postman folder. Record: [implementation.md](specs/submit-order/implementation.md) | [Order-submission plan](specs/submit-order/plan.md), section 12 |
 | Foundation review | Deferred findings, each with the step that resolves it | [docs/audits/foundation-review.md](audits/foundation-review.md) |
-| Portfolio review | Deferred findings: PF-01 (order submission; `marketdata.close` in Phase 3) and PF-02 (Phase 3) | [docs/audits/portfolio-review.md](audits/portfolio-review.md) |
+| Portfolio review | PF-01: `orders.price` resolved by order submission (`6c14338`); `marketdata.close` in Phase 3. PF-02 in Phase 3 | [docs/audits/portfolio-review.md](audits/portfolio-review.md) |
 | Search Instruments review | SR-01 and SR-02 resolved; no deferred findings | [docs/audits/search-instruments-review.md](audits/search-instruments-review.md) |
 
 Q4 and Q5 were resolved as D33 and D34; Q1 and Q3 as D41 and D42.

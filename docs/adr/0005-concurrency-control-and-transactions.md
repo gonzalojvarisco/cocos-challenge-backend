@@ -1,6 +1,6 @@
 # ADR 0005 — Concurrency control and transactions
 
-- **Status:** Accepted (2026-12-07), including the portfolio read strategy (section 4) and lock timeouts (section 5). Updated on 2026-12-09 by the order-submission plan: the transaction lifecycle and failure classification (section 6), `set_config` for the lock timeout and no `Retry-After` (section 5). The update is not implemented yet.
+- **Status:** Accepted (2026-12-07), including the portfolio read strategy (section 4) and lock timeouts (section 5). Updated on 2026-12-09 by the order-submission plan: the transaction lifecycle and failure classification (section 6), `set_config` for the lock timeout and no `Retry-After` (section 5). Implemented with order submission (plan units 3 and 4, `9809c4c` and `295077f`); implementation note in section 6.
 - **Date:** 2026-12-07
 - **Related:** D8, D13, D17, D18, D19, D23–D26, D30, D32, D36, D41, D45, INV-A1–INV-A3, INV-I1, INV-I5, INV-P3, INV-P4, CS-01–CS-17; findings PERS-02, PERS-04 and API-01 ([foundation-review.md](../audits/foundation-review.md)); [order-submission plan](../specs/submit-order/plan.md)
 
@@ -133,6 +133,16 @@ A **confirmed rollback** is a `ROLLBACK` that resolved without error, with the t
 **Explicit isolation:** `BEGIN ISOLATION LEVEL READ COMMITTED` is written out even though it is PostgreSQL's default, so that a different `default_transaction_isolation` on the server cannot change it.
 
 **Instrument search** keeps using the general client. Under pool exhaustion it answers `500` after the connection timeout; mapping that to `503` is a Phase 3 task.
+
+**Implementation note (2026-12-09, order submission, units 3 and 4).** Built as `TransactionLifecycle` and `ConnectionLease` in `infrastructure/persistence/transaction-lifecycle.ts`. The decision above holds; Implement made it stricter, with each adjustment approved and recorded in the [order-submission plan](../specs/submit-order/plan.md), section 17:
+- A failed `BEGIN` always discards the connection, and after `BEGIN` the status must be `'T'` (DV-01, DV-02).
+- A connection already broken before the commit sends no `COMMIT`: `500` with a known outcome (nothing committed). A status of `'I'` before `COMMIT` means the work ended the transaction itself: `500` (DV-03, DV-04).
+- A confirmed rollback also requires the transaction to be open (`'T'`) or aborted (`'E'`) before the `ROLLBACK`, and a broken connection gets no `ROLLBACK` at all (DV-05, finding U3-01).
+- The lease logs only the first error of a connection; infrastructure failures are distinct error types, all answered `500` (DV-08).
+- `55P03` and `40P01` are recognized inside the runner's work, only on the statement's own error (DV-09); the lifecycle rethrows them only after a confirmed rollback, so commit-phase failures stay `500`.
+- The three timeouts are bounded to 1..2147483647 ms (DV-06, DV-10).
+
+Evidence (V4, V6, V7, mutations, the lost-outcome scenarios): [implementation record](../specs/submit-order/implementation.md).
 
 ## Financial independence vs. technical contention
 

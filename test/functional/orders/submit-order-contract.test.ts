@@ -571,7 +571,7 @@ describe('functional errors (AC-OR-17, AC-OR-19, AC-OR-25)', () => {
       'The amount yields zero shares',
     ],
   ] as const)(
-    '%s is %d %s, with nothing persisted',
+    '%s (instrument %s, %j) is %d %s, with nothing persisted',
     async (_, target, fields, status, code, detail) => {
       const { account, stock } = await tradingAccount();
       const unpriced = await account.stock('NOP');

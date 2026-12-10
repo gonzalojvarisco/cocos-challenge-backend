@@ -2,7 +2,7 @@
 
 REST API for the Cocos backend challenge: portfolio, asset search, and order submission and cancellation.
 
-> **Status:** in development. The portfolio and asset search endpoints are available; orders are not implemented yet. Errors use the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details format.
+> **Status:** in development. The portfolio and asset search endpoints are available and verified. Order submission is implemented and pending its review (Verify step); order cancellation is not implemented yet. Errors use the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details format.
 
 ## Prerequisites
 
@@ -124,6 +124,57 @@ curl 'http://localhost:3000/instruments?query=abc'
 
 The example's values are illustrative: they depend on the data in the database.
 
+### `POST /users/{userId}/orders`
+
+Submits a `BUY` or `SELL` order of type `MARKET` or `LIMIT`. The contract and the rules are in [docs/specs/submit-order/spec.md](docs/specs/submit-order/spec.md).
+
+A `MARKET` buy of 10 shares:
+
+```sh
+curl -i -X POST http://localhost:3000/users/1/orders \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: 8e03978e-40d5-43e8-bc93-6894a57f9324' \
+  -d '{"instrumentId": 47, "side": "BUY", "type": "MARKET", "quantity": 10}'
+```
+
+A `LIMIT` sell for an amount of 10000 ARS at 950.50:
+
+```sh
+curl -i -X POST http://localhost:3000/users/1/orders \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: 3b241101-e2bb-4255-8caf-4136c566a962' \
+  -d '{"instrumentId": 47, "side": "SELL", "type": "LIMIT", "price": 950.50, "amount": 10000}'
+```
+
+`201 Created`:
+
+```json
+{
+  "id": 12,
+  "userId": 1,
+  "instrumentId": 47,
+  "side": "SELL",
+  "type": "LIMIT",
+  "status": "NEW",
+  "quantity": 10,
+  "price": 950.5,
+  "datetime": "2026-12-09T15:04:05.123Z"
+}
+```
+
+- **Size:** exactly one of `quantity` (whole shares, 1 to 2147483647) or `amount` (ARS, 0.01 to 99999999.99, at most 2 decimals). An amount buys or sells floor(amount / price) shares at the execution price; never a fraction. If that is 0 shares: `422 zero-quantity`; above the maximum: `422 quantity-out-of-range`.
+- **Price:** `MARKET` orders carry no `price` and execute at the instrument's latest close (`422 price-unavailable` if there is none). `LIMIT` orders require `price`, which is stored as the order's price.
+- **Status:** a `MARKET` order is `FILLED` or `REJECTED`; a `LIMIT` order is `NEW` (it reserves cash for a `BUY`, shares for a `SELL`) or `REJECTED`. `REJECTED` means not enough available cash (a `BUY` is judged on quantity × price) or available shares. It is still a `201`: the order is stored, with no financial effect.
+- **`Idempotency-Key`:** required. 1 to 255 characters from `A`–`Z`, `a`–`z`, `0`–`9`, `-`, `.`, `_`, `~`, sent bare or quoted; a UUID is recommended. It is scoped per user, compared exactly, and never logged or returned.
+  - **Same key, same content:** the replay. The original `201` body, with the original status and price, without evaluating the order again.
+  - **Same key, different content:** `409 idempotency-key-reused`, with no effect. Content is the instrument, side, type, price and size, with its mode: `quantity` and `amount` are different content even if they give the same number of shares.
+- **Errors** are Problem Details with a stable `code`: `400 validation-failed`, `404 user-not-found` or `instrument-not-found`, `415 unsupported-media-type` (the body must be `application/json`), and `422` (`cash-instrument-not-tradable`, `price-unavailable`, `zero-quantity`, `quantity-out-of-range`).
+- **`503 temporarily-unavailable`:** a database connection could not be obtained, or the user's lock could not be taken in time (`DB_LOCK_TIMEOUT_MS`) or a deadlock occurred. This attempt persisted nothing. There is no `Retry-After` header.
+- **`500 internal-error`:** makes no claim about persistence. The order may or may not have been stored, for example if the connection dropped while committing.
+- **Retrying safely:** after a `503`, a `500` or no response, retry with **the same key and the same body**. If the order was stored, the retry returns it (replay); if not, it is evaluated now. It never creates a second order. To submit a new order, use a new key.
+
+The examples' values are illustrative: they depend on the data in the database.
+
 ## Postman collection
 
 The [`postman/`](postman/) directory has a Postman collection for manual checks of the API, with one folder per implemented feature, and a `Local` environment.
@@ -156,8 +207,12 @@ Environment variables, validated at startup. `.env.example` lists them with loca
 | `PORT` | `3000` | HTTP port |
 | `NODE_ENV` | `development` | `development`, `test` or `production` |
 | `DB_POOL_MAX` | `10` | Maximum connections in the pool |
-| `DB_LOCK_TIMEOUT_MS` | `5000` | Lock timeout of financial transactions |
+| `DB_LOCK_TIMEOUT_MS` | `5000` | Longest wait for a user's lock in an order transaction, in ms; beyond it, `503` |
+| `DB_CONNECTION_TIMEOUT_MS` | `5000` | Longest wait for a pooled connection, in ms; beyond it, `503` (instrument search: `500`) |
+| `DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | `10000` | The server ends a session left idle inside a transaction after this many ms, releasing its locks |
 | `LOG_LEVEL` | `info` | pino log level |
+
+The three timeouts accept 1 to 2147483647 ms.
 
 ## Scripts
 
@@ -175,9 +230,13 @@ Environment variables, validated at startup. `.env.example` lists them with loca
 | `npm run db:migrate` | Applies pending migrations to `DATABASE_URL` |
 | `npm run verify` | Type-check, lint, format check, all tests and build |
 
+One test file, or one test: `npx vitest run <file> -t "<test name>"`. The database tests start one PostgreSQL 18 container per test project and run their files serially.
+
 ## Documentation
 
 - [Challenge statement](docs/challenge.md)
 - [Requirements](docs/requirements.md) and [decisions and assumptions](docs/assumptions.md)
 - [Financial invariants](docs/domain/invariants.md)
 - [Architecture](docs/architecture.md) and [ADRs](docs/adr/)
+- Feature specifications and plans: [portfolio](docs/specs/portfolio/), [search instruments](docs/specs/search-instruments/), [submit order](docs/specs/submit-order/) (with its [implementation record](docs/specs/submit-order/implementation.md))
+- [Technical reviews](docs/audits/)

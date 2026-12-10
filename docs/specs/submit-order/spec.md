@@ -1,6 +1,6 @@
 # Submit Order — Specification
 
-- **Status:** Approved (2026-12-09). Specify and Clarify completed; Q1, Q3 and Q20 to Q23 resolved (section 12). Plan approved (2026-12-09, [plan.md](plan.md)); not implemented yet. Next step: Implement, which needs approval to start.
+- **Status:** Approved (2026-12-09). Specify and Clarify completed; Q1, Q3 and Q20 to Q23 resolved (section 12). Plan approved (2026-12-09, [plan.md](plan.md)). Implemented (units 1–9; [implementation.md](implementation.md)); Verify pending, the feature is not closed.
 - **Feature:** submit a buy or sell order to the market.
 - **Requirements:** FR-3.1 to FR-3.9, NFR-1 to NFR-4, NFR-6, NFR-9, NFR-10 ([requirements.md](../../requirements.md)).
 - **Invariants:** INV-O1 to INV-O6, INV-B1 to INV-B6, INV-M1 to INV-M4, INV-A1 to INV-A3, INV-I1 to INV-I4, INV-N1 to INV-N4 ([domain/invariants.md](../../domain/invariants.md)).
@@ -178,7 +178,7 @@ All errors are RFC 9457 Problem Details (`application/problem+json`) with a stab
 9. The quantity: `422 zero-quantity` or `422 quantity-out-of-range`.
 10. The availability decision: `201` with `FILLED`, `NEW` or `REJECTED`.
 
-A technical failure from step 5 onwards is answered with `503` or `500` (D45). A `503` can also come before the transaction starts (for example, waiting for a database connection, if the plan adopts PERS-02).
+A technical failure from step 5 onwards is answered with `503` or `500` (D45). A `503` can also come before the transaction starts: no database connection was obtained within `DB_CONNECTION_TIMEOUT_MS`, or none could be established (PERS-02; plan, T2 and T4).
 
 ## 5. Idempotency (D41)
 
@@ -218,10 +218,10 @@ In every case, at most one order exists per identity.
 
 ### Failures (D45)
 
-- **`503 temporarily-unavailable`** is answered only for a recoverable failure before the transaction starts, or with a confirmed rollback: a lock timeout, a deadlock, or a timeout waiting for a connection if the plan adopts it (PERS-02). It guarantees that the current attempt persisted nothing new. It does not say that no order exists for the identity: an earlier attempt may have created it.
+- **`503 temporarily-unavailable`** is answered only for a recoverable failure before the transaction starts, or with a confirmed rollback: a lock timeout, a deadlock, or a failure to obtain a database connection (PERS-02; plan, T4). It guarantees that the current attempt persisted nothing new. It does not say that no order exists for the identity: an earlier attempt may have created it.
 - **`500 internal-error`** makes no claim about persistence. The transaction may have been rolled back, committed with the response failing afterwards, or ended with an uncertain commit (for example, the connection dropped during the commit).
 - **Resolution:** a client that receives a `503` or a `500`, or no response at all, retries with the same key and the same content. The retry returns the replay if the order was committed, or evaluates the request if it was not; it never creates a second order.
-- Whether `503` carries `Retry-After` is decided in the plan (API-01).
+- `503` carries no `Retry-After` header (API-01; plan, T5).
 
 ### Differences from the IETF draft
 
@@ -366,6 +366,8 @@ Earlier findings that apply, each resolved in the stage shown ([foundation-revie
 | API-01 | Plan: whether `503` carries `Retry-After`; if adopted, it is added to this contract |
 | SEC-01 | Verify (AC-OR-28) |
 | ADR 0007 | Plan: final design of the identity storage |
+
+How each was resolved, with its commit: [implementation.md](implementation.md), section 3. The Verify step still reviews SEC-01 (AC-OR-28), VAL-01 and VAL-02.
 
 ## 13. Technical evidence (Clarify, 2026-12-09)
 
