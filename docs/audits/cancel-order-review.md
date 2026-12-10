@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-10
 - **Reviewed state:** `main` at `435f981`, with a clean working tree. Cancel Order commits: `edc9d86` (specification), `1640eb3` (plan), `7d6c5f2`, `937509e`, `435f981` (units 1–3); `78d6c15` and `cd64e07` update `CLAUDE.md` only.
-- **Status:** Report approved. No blocking findings. No Critical, High, Medium or Low findings. CN-01 (Informational) is accepted as a documented limitation, documented in the spec at the close of the feature. No defect in production code. Update of 2026-12-10: the Postman folder ran (`3c7a55b`), VAL-01 was closed in foundation-review.md, and the feature is closed.
+- **Status:** Report approved. No blocking findings. No Critical, High, Medium or Low findings. CN-01 (Informational) is accepted as a documented limitation, documented in the spec at the close of the feature. No defect in production code. Update of 2026-12-10: the Postman folder ran (`3c7a55b`), VAL-01 was closed in foundation-review.md, and the feature is closed. Later update of 2026-12-10: PF-02, including the cancellation responses, resolved in Phase 3 (`4df5c5d`, [portfolio-review.md](portfolio-review.md)); CN-01 stays an accepted limitation.
 
 This document is the single source of the review's findings. Other documents point here instead of repeating them. A finding's status is updated here when it is resolved.
 

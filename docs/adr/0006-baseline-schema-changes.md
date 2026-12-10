@@ -1,6 +1,6 @@
 # ADR 0006 — Baseline schema changes
 
-- **Status:** Accepted (2026-12-07). Updated on 2026-12-09 by the order-submission plan: migrations 0003 (finding PF-01) and 0004 (ADR 0007). Implemented with order submission: `0003` in `6c14338`; the planned `0004` as two migrations, `0004` and `0005`, in `0f47bb1` (implementation note below).
+- **Status:** Accepted (2026-12-07). Updated on 2026-12-09 by the order-submission plan: migrations 0003 (finding PF-01) and 0004 (ADR 0007). Implemented with order submission: `0003` in `6c14338`; the planned `0004` as two migrations, `0004` and `0005`, in `0f47bb1` (implementation note below). Updated on 2026-12-10 (Phase 3): the wording on index use, and no constraint on `marketdata.close` (update at the end).
 - **Date:** 2026-12-07
 - **Related:** DB1–DB9, A1, D2, D29, D33, D35, D38, D42, INV-O1, INV-O2, ADR 0002, ADR 0003, ADR 0004, ADR 0005, ADR 0007; finding PF-01 ([portfolio-review.md](../audits/portfolio-review.md))
 
@@ -65,7 +65,7 @@ CREATE INDEX orders_userid_datetime_id_idx ON orders (userid, datetime, id);
 | `orders_type_check` | INV-O2 | Seed values: `MARKET` 7, `LIMIT` 4. |
 | `orders_status_check` | INV-O2 | Seed values: `FILLED` 7, `NEW` 2, `CANCELLED` 1, `REJECTED` 1. |
 | `orders_size_check`, `orders_price_check` | INV-O1 | All seed sizes and prices are > 0. `price > 0` alone admits `NaN`; migration 0003 closes that gap. |
-| Composite index `(userid, datetime, id)` | Every operation and portfolio read loads the user's orders in chronological order (ADR 0004). The index serves both the filter and the order, with no sort step. It supersedes a single-column `(userid)` index, which the composite index's prefix already covers. PostgreSQL does not index foreign keys automatically. | Not applicable (an index). |
+| Composite index `(userid, datetime, id)` | Every operation and portfolio read loads the user's orders in chronological order (ADR 0004). The index is designed to serve both the filter and the order, so that a sort step can be avoided; whether the planner uses it is its choice, and it has not been verified with `EXPLAIN`. It supersedes a single-column `(userid)` index, which the composite index's prefix already covers. PostgreSQL does not index foreign keys automatically. | Not applicable (an index). |
 
 **Deterministic chronological order.** D2 applies `FILLED` orders "in chronological order", but nothing prevents two orders from having the same `datetime`. The proposed total order is **`datetime ASC, id ASC`**.
 - `id` is unique and increases with insertion. A user's operations are serialized by the user lock (ADR 0005), so among a user's orders the higher `id` was always inserted later.
@@ -88,7 +88,7 @@ ALTER TABLE marketdata
 | Change | Justification | Compatibility with the original data |
 |---|---|---|
 | `NOT NULL` on `instrumentid` and `date` | A1 picks the most recent row by `date`. In PostgreSQL, `ORDER BY date DESC` puts NULLs **first** by default, so a row with a NULL date would be taken as the latest. | All 126 seed rows have both values. |
-| `UNIQUE (instrumentid, date)` | Two rows for the same instrument and date would make "the most recent row" ambiguous (A1). Its index also serves the latest-price lookup, scanned backwards on `date`. A NULL, zero or negative `close` in the latest row means no price (D33, D38); `close` stays nullable and unconstrained. | No duplicate (`instrumentid`, `date`) pairs in the seed. |
+| `UNIQUE (instrumentid, date)` | Two rows for the same instrument and date would make "the most recent row" ambiguous (A1). Its index can also serve the latest-price lookup, scanned backwards on `date`, if the planner chooses it. A NULL, zero or negative `close` in the latest row means no price (D33, D38); `close` stays nullable and unconstrained. | No duplicate (`instrumentid`, `date`) pairs in the seed. |
 
 ### Identifier sequences
 
@@ -121,7 +121,7 @@ ALTER TABLE orders ADD CONSTRAINT orders_price_check CHECK (price > 0 AND price 
 **Decision: A.**
 - **Semantics:** PostgreSQL treats every `NaN` as equal, so `price <> 'NaN'` excludes it.
 - **Compatibility:** the baseline has no `NaN` price. A pre-initialized database that had one would stop the migration explicitly; the inspection script counts such rows, as an aggregate, before any migration (ADR 0003).
-- **`marketdata.close`** admits `NaN` as well. The order flows treat it as invalid stored data (`500`, never "no price"). The future `close` constraint (D38, Phase 3) must exclude `NaN` with the same criterion.
+- **`marketdata.close`** admits `NaN` as well. The order flows treat it as invalid stored data (`500`, never "no price"). The future `close` constraint (D38, Phase 3) must exclude `NaN` with the same criterion. Phase 3 adds no such constraint (update at the end).
 
 ### Migrations 0004 and 0005 — `order_submissions` (ADR 0007)
 
@@ -155,3 +155,9 @@ The table, its constraints and their alternatives are defined in ADR 0007.
 - The integrity constraints are a second line of defense; the domain still enforces the invariants first.
 - The migrations validate the existing rows when they are applied. Data that violated them would stop the migration explicitly, and it would then be evaluated as a new `DB#`.
 - Tests run on top of these migrations, so the constraints are exercised on every run.
+
+## Update (Phase 3, 2026-12-10)
+
+Recorded in the [hardening plan](../specs/hardening/plan.md), unit H3. No schema change.
+- **Index use:** the statements on the composite index `orders (userid, datetime, id)` and on the index of `UNIQUE (instrumentid, date)` are design intent. The queries are written so that PostgreSQL can use those indexes and avoid a sort. Whether it does is the planner's decision, and depends on the data. It has not been verified with `EXPLAIN`, and with the seed's volumes a sequential scan may be chosen.
+- **`marketdata.close`:** no `CHECK` constraint is added. The `marketdata.close` part of finding PF-01 is an accepted limitation ([portfolio-review.md](../audits/portfolio-review.md)), and `close` stays nullable and unconstrained. The behavior is unchanged: a `NaN` close is invalid stored data (`500`), and a NULL, zero or negative close means no price (D38).

@@ -23,6 +23,8 @@ Compose starts three services:
 
 Both ports are published on `127.0.0.1` only. To change them, set `API_PORT` or `DB_PORT`. To start again from an empty database, run `docker compose down -v`.
 
+On an existing volume, `database.sql` does not run again: `migrate` applies only the pending migrations. The repository has six migrations, `0000` to `0005`. Verified on 2026-12-10 by updating a volume from migration `0002` to `0005`, with its data unchanged ([hardening plan](docs/specs/hardening/plan.md), section 9, 3.2b).
+
 The database is stored in the `postgres-data` volume. Before the move to PostgreSQL 18, the volume was `db-data`, holding PostgreSQL 17 data. Compose no longer uses it and never deletes it, not even with `down -v`. If you have it and no longer need it, remove it yourself with `docker volume rm cocos-challenge-backend_db-data`.
 
 ## Run locally
@@ -262,6 +264,19 @@ The collection was verified manually in Postman, not with Newman, using the `Loc
   - The API ran on a disposable Docker Compose stack with a new database seeded from `database/database.sql` and migrated through migration 0005.
   - Read-only queries afterwards found the expected 25 orders and 14 submission identities: the 11 orders of the seed with their original side, type and status, and 6 new orders per run plus 2 from a preliminary check. Each cancelled order is `CANCELLED` and its identity still records `NEW`. The second user of the seed has no orders or identities.
   - The stack was removed afterwards.
+
+## Known limitations
+
+Accepted, with the reasons in the linked records:
+- **No authentication:** any client can name any user (D46, [docs/assumptions.md](docs/assumptions.md)).
+- **Instrument search with no database connection available:** answers `500`, not `503` ([ADR 0005](docs/adr/0005-concurrency-control-and-transactions.md), section 5).
+- **No `statement_timeout`:** lock waits and idle transactions are bounded; a slow statement that waits on no lock is not ([docs/architecture.md](docs/architecture.md), section 14).
+- **`marketdata.close` has no `CHECK` constraint:** an invalid stored close answers `500`, and a NULL, zero or negative one means no price (PF-01, [docs/audits/portfolio-review.md](docs/audits/portfolio-review.md)).
+- **Compose uses the PostgreSQL superuser:** the recommended minimum privileges are in SEC-02 ([docs/audits/foundation-review.md](docs/audits/foundation-review.md)).
+- **No health endpoint:** Compose starts the API after the database is healthy and the migrations succeed (OPS-03, same record).
+- **Cancellation `datetime`:** millisecond resolution, while PostgreSQL stores microseconds (CN-01, [cancel-order spec](docs/specs/cancel-order/spec.md), section 4).
+- **`Cache-Control: no-store`** covers every response handled by Express. Requests that Node's HTTP parser refuses before Express get its own `400` ([hardening plan](docs/specs/hardening/plan.md), section 9, H1).
+- **Dependencies:** 11 moderate advisories in development dependencies only, and type declarations in the production image, with no executable code ([docs/architecture.md](docs/architecture.md), section 14).
 
 ## Configuration
 

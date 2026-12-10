@@ -1,6 +1,6 @@
 # Phase 3, Hardening & Delivery — Assessment and plan
 
-- **Status:** Approved (2026-12-10). Step 3.1 (Assessment & Planning) completed; steps 3.2 to 3.5 not started.
+- **Status:** Approved (2026-12-10). Steps 3.1 (Assessment & Planning), 3.2 (Hardening: H1, H2, H3) and 3.2b (persistent local stack) completed. Steps 3.3 (Database & Neon), 3.4 (Final Verification) and 3.5 (Delivery) not started. Phase 3 is not completed.
 - **Baseline:** commit `131c83b` (Phase 2 completed).
 - **Scope:** the open items left by Phases 1 and 2, the Neon migration, the final verification and the delivery. Findings are referenced by id and not restated: each one stays recorded in its audit ([docs/audits/](../../audits/)), in [architecture.md](../../architecture.md), section 14, or in [ADR 0003](../../adr/0003-persistence-and-migrations.md).
 
@@ -509,6 +509,70 @@ Every response carries `Cache-Control: no-store` and no `ETag`; only status line
 
 **Kept until the end of the project:** the backup, its checksum and the `:pre-hardening` tags.
 - **Commit:** this record only. `npm run verify` and Postman were not run again: no code changed.
+
+### H3 — Closure of the Hardening decisions (2026-12-10)
+
+Documentation only: no code, test, configuration, dependency, migration or Postman change. Each decision is recorded once, in its own source; this record only lists where.
+
+**Commits of Hardening:**
+
+| Commit | Content |
+|---|---|
+| `4df5c5d` | H1: `Cache-Control: no-store` and no `ETag` (PF-02, SO-04, the cancellation responses) |
+| `62b3226` | H1: the access log of aborted requests (ERR-02) |
+| `b2e7c10` | H2: exact base image tags, and source maps for the API and the migrator (OPS-02) |
+| `2eb9c2a` | 3.2b: the evidence of the persistent local stack update |
+
+**Final classification:**
+
+| Item | Final status | Recorded in |
+|---|---|---|
+| PF-02, with SO-04 and the cancellation responses | Resolved in `4df5c5d` | portfolio-review.md; submit-order-review.md; cancel-order-review.md (status) |
+| ERR-02 | Resolved in `62b3226` | foundation-review.md; ADR 0008 |
+| OPS-02 | Resolved in `b2e7c10` | foundation-review.md |
+| Docker base images | Resolved in `b2e7c10` | architecture.md, section 14 |
+| ADR 0006 wording on index use | Resolved (this unit) | ADR 0006, update of 2026-12-10 |
+| SEC-02 | Accepted limitation, with the recommended minimum privileges, local and Neon | foundation-review.md, "SEC-02 — accepted limitation" |
+| PF-01, `marketdata.close` part | Accepted limitation; SO-02 kept; no migration `0006` | portfolio-review.md; submit-order-review.md (SO-02); D38; ADR 0006 |
+| Instrument search under pool exhaustion | Accepted limitation | ADR 0005, section 5; architecture.md, section 14 |
+| `statement_timeout` | Accepted limitation | architecture.md, section 14 |
+| OPS-03 | Accepted limitation | foundation-review.md |
+| Type declarations in the production image | Accepted limitation | architecture.md, section 14 |
+| CN-01 | Accepted limitation (unchanged) | cancel-order spec, section 4; cancel-order-review.md |
+| Development dependency advisories | Accepted limitation, re-evaluated in 3.4 | architecture.md, section 14 |
+| OPS-04 | Discarded: BuildKit reuses the layers | foundation-review.md |
+| Q-01 | Discarded: no functional or hardening value | foundation-review.md |
+
+**Documentation updated:**
+- **The audits:** foundation, portfolio, submit order and cancel order, with their status lines.
+- **ADR 0005,** section 5: a note on search.
+- **ADR 0006:** the wording on index use, and an update section that attributes no `EXPLAIN` result.
+- **D38** in assumptions.md: an update note; the decision is unchanged.
+- **architecture.md:**
+  - the status line;
+  - section 14, each item with its final status;
+  - section 16, with the hardening tasks closed, the persistent local stack, the Neon migration with its pending confirmations, and the final verification and delivery.
+- **README:**
+  - "Known limitations", one line each, with links;
+  - the Compose note on an existing volume, verified in 3.2b.
+- **CLAUDE.md,** in its own commit.
+
+Historical decisions and records are kept; resolutions are added as notes or status updates.
+
+**Checks:**
+- `git diff --check`.
+- Every relative link added or changed resolves to an existing file, and every `#` anchor resolves to an existing heading.
+- No credential, personal path or individual financial value in the changed files.
+- **Formatting:** Prettier excludes Markdown (`.prettierignore`), so it verified nothing in this unit.
+
+**Still pending:**
+- **3.3:** Q6, A7, N2, N3 and the Neon backup strategy.
+- **3.4:**
+  - `/engineering-review full`;
+  - the final verification;
+  - the manual Postman run: 96 tests expected per run, not yet verified;
+  - the final re-evaluation of dependencies.
+- **3.5:** the delivery and the push.
 
 ## 10. Deviations approved during implementation
 

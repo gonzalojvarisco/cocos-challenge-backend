@@ -132,7 +132,7 @@ A **confirmed rollback** is a `ROLLBACK` that resolved without error, with the t
 
 **Explicit isolation:** `BEGIN ISOLATION LEVEL READ COMMITTED` is written out even though it is PostgreSQL's default, so that a different `default_transaction_isolation` on the server cannot change it.
 
-**Instrument search** keeps using the general client. Under pool exhaustion it answers `500` after the connection timeout; mapping that to `503` is a Phase 3 task.
+**Instrument search** keeps using the general client. Under pool exhaustion it answers `500` after the connection timeout; mapping that to `503` is a Phase 3 task. **Update (Phase 3, 2026-12-10):** not mapped; accepted as a limitation ([hardening plan](../specs/hardening/plan.md), section 2). A search has no side effects, and either status tells the client that the request failed.
 
 **Implementation note (2026-12-09, order submission, units 3 and 4).** Built as `TransactionLifecycle` and `ConnectionLease` in `infrastructure/persistence/transaction-lifecycle.ts`. The decision above holds; Implement made it stricter, with each adjustment approved and recorded in the [order-submission plan](../specs/submit-order/plan.md), section 17:
 - A failed `BEGIN` always discards the connection, and after `BEGIN` the status must be `'T'` (DV-01, DV-02).

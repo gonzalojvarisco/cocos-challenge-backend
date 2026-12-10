@@ -251,6 +251,7 @@ These decisions come from the Clarify step of the portfolio feature ([specs/port
 - **Decision:** If the most recent `marketdata` row of an instrument has a `close` that is NULL, zero or negative, the instrument has no price available. Older rows are not used as a fallback. The consequences of a missing price apply equally to the portfolio (D6) and to order submission (D10).
 - **Rationale:** `marketdata.close` has no `CHECK` constraint (ADR 0006). A zero or negative price would produce absurd valuations, and a MARKET order at that price would violate `orders_price_check` or divide by zero when converting an amount. A `CHECK` constraint on `close` may be evaluated in Phase 3.
 - **Status:** Approved (2026-12-08). Refines A1 and D33.
+- **Update (Phase 3, 2026-12-10):** no `CHECK` constraint on `close` is added. The `marketdata.close` part of finding PF-01 is an accepted limitation ([portfolio-review.md](audits/portfolio-review.md)). This decision is unchanged.
 
 #### D39 — The cash instrument is not a position
 - **Decision:**

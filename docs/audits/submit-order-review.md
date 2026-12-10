@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-09
 - **Reviewed state:** `main` at `648278a`, with a clean working tree. Submit Order commits: `6dbd460`, `7e44354` (plan), `a67756b`, `6c14338`, `9809c4c`, `295077f`, `0f47bb1`, `9036c10`, `0be5e14`, `ac93a3d`, `c889276` (units 1–9), `c745815`, `648278a` (unit 10).
-- **Status:** Report approved. No blocking findings. SO-01, SO-02 and SO-03 resolved during Verify, with tests only (`65ae0f4`); SO-04 deferred to Phase 3 with PF-02. No confirmed defect in production code. Update of 2026-12-10: the Postman folder ran (`a0b7bd1`), and the feature is closed. Later update of 2026-12-10: SO-04 resolved with PF-02 in Phase 3 ([hardening plan, unit H1](../specs/hardening/plan.md)).
+- **Status:** Report approved. No blocking findings. SO-01, SO-02 and SO-03 resolved during Verify, with tests only (`65ae0f4`); SO-04 deferred to Phase 3 with PF-02. No confirmed defect in production code. Update of 2026-12-10: the Postman folder ran (`a0b7bd1`), and the feature is closed. Later update of 2026-12-10: SO-04 resolved with PF-02 in Phase 3 (`4df5c5d`), and SO-02 kept as the guard of an invalid stored close ([hardening plan](../specs/hardening/plan.md)).
 
 This document is the single source of the review's findings. Other documents point here instead of repeating them. A finding's status is updated here when it is resolved.
 
@@ -29,7 +29,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 | SO-01 | No test asserts that `503` responses carry no `Retry-After` | Testing | Low | During Verify: tests only | Resolved in `65ae0f4` |
 | SO-02 | No regression test for a MARKET order whose latest `close` is `NaN` | Testing | Low | During Verify: tests only, linked to PF-01 (`marketdata.close`); reevaluated when the Phase 3 constraint is added | Resolved in `65ae0f4` |
 | SO-03 | Some acceptance criteria ids are missing from the test names | Testing, traceability | Informational | During Verify: test titles only | Resolved in `65ae0f4` |
-| SO-04 | The scope of PF-02 now includes the order responses | Security (OWASP API8) | Informational | Phase 3, as an extension of PF-02 | Resolved with PF-02 (hardening plan, unit H1) |
+| SO-04 | The scope of PF-02 now includes the order responses | Security (OWASP API8) | Informational | Phase 3, as an extension of PF-02 | Resolved with PF-02 in `4df5c5d` |
 
 ### SO-01 — No test asserts the absence of `Retry-After`
 
@@ -65,6 +65,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
   - A LIMIT BUY of 1 at 10 with the same idempotency key answers `201 NEW`, which shows the failed attempt consumed no identity. It adds exactly one order and one identity, and the portfolio shows `reservedCash` 10 and `availableCash` 990.
 
   A comment links the test to PF-01 and its Phase 3 reevaluation. Mutation M-SO-02, on a disposable copy, mapped a `'NaN'` close to `null` in `findLatestCloses`. The control run passed 28/28. The mutant failed only the new test, on `expected 422 to be 500`, and the other 27 tests passed.
+- **Reevaluation (Phase 3, 2026-12-10):** no constraint on `close` is added: the `marketdata.close` part of PF-01 is an accepted limitation ([portfolio-review.md](portfolio-review.md)). The test stays, as the guard that an invalid stored close answers `500`.
 
 ### SO-03 — Acceptance criteria ids missing from test names
 
@@ -92,7 +93,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 - **Impact:** low. Responses to `POST` are not stored by shared caches by default, there is no authentication, and the service is published on `127.0.0.1` only. Not a new finding: it widens the scope of the PF-02 decision.
 - **Recommended correction:** the PF-02 decision (`Cache-Control: no-store` and whether to keep `etag`) covers the order responses too.
 - **Decision:** Deferred to Phase 3, as an extension of the scope of PF-02, recorded in [portfolio-review.md](portfolio-review.md).
-- **Resolution (Phase 3, hardening plan, unit H1):** resolved with PF-02; the order submission responses carry `Cache-Control: no-store` and no `ETag`, whatever their status. Recorded in [portfolio-review.md](portfolio-review.md), PF-02.
+- **Resolution (Phase 3, `4df5c5d`):** resolved with PF-02; the order submission responses carry `Cache-Control: no-store` and no `ETag`, whatever their status. Recorded in [portfolio-review.md](portfolio-review.md), PF-02.
 
 ## Earlier findings that apply
 
