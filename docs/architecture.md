@@ -1,6 +1,6 @@
 # Architecture
 
-- **Status:** Approved (step 1.3, 2026-12-07). ADR 0003 was verified in practice in step 1.4. ADR 0007 was finalized with the [order-submission plan](specs/submit-order/plan.md) (2026-12-09), which also updated ADR 0005 and ADR 0006. Their order-submission decisions are implemented (plan units 1–9, `a67756b` to `c889276`), and this document describes them as built; the deviations approved during Implement are in the plan, section 17, and the evidence in the [implementation record](specs/submit-order/implementation.md). Order submission is verified and closed ([docs/audits/submit-order-review.md](audits/submit-order-review.md)).
+- **Status:** Approved (step 1.3, 2026-12-07). ADR 0003 was verified in practice in step 1.4. ADR 0007 was finalized with the [order-submission plan](specs/submit-order/plan.md) (2026-12-09), which also updated ADR 0005 and ADR 0006. Their order-submission decisions are implemented (plan units 1–9, `a67756b` to `c889276`), and this document describes them as built; the deviations approved during Implement are in the plan, section 17, and the evidence in the [implementation record](specs/submit-order/implementation.md). Order submission is verified and closed ([docs/audits/submit-order-review.md](audits/submit-order-review.md)). Order cancellation is in Implement: its use case, persistence and endpoint are described as built ([cancel-order plan](specs/cancel-order/plan.md), units 1 and 2).
 - **Date:** 2026-12-07
 
 This document describes how the system is built to meet [requirements.md](requirements.md) and [domain/invariants.md](domain/invariants.md). Business rules are referenced by id (`D#`, `A#`, `INV-*`) and not restated. Significant decisions have their own ADR in [adr/](adr/), with alternatives and trade-offs. This document summarizes them.
@@ -35,7 +35,8 @@ src/
   domain/
     shared/          money.ts, fraction.ts, rounding.ts, domain-error.ts
     order/           order-attributes.ts (side/type/status unions and parsers),
-                     order-evaluation.ts (quantity, decision, storable limits)
+                     order-evaluation.ts (quantity, decision, storable limits),
+                     order-cancellation.ts (which statuses can be cancelled)
     account/         account-state.ts (cash, reservations, holdings, cost basis),
                      financial-consistency.ts
     portfolio/       value-portfolio.ts
@@ -43,11 +44,11 @@ src/
   application/
     ports/           user-repository.ts, instrument-repository.ts, instrument-search.ts,
                      market-data-repository.ts, order-repository.ts, order-writer.ts,
-                     order-submission-repository.ts, read-transaction-runner.ts,
-                     transaction-runner.ts, clock.ts
+                     order-submission-repository.ts, order-cancellation-repository.ts,
+                     read-transaction-runner.ts, transaction-runner.ts, clock.ts
     use-cases/       get-portfolio.ts, search-instruments.ts, submit-order.ts,
-                     submitted-order.ts (the result and its pre-commit check);
-                     cancel-order.ts arrives with Cancel Order
+                     submitted-order.ts (the result and its pre-commit check),
+                     cancel-order.ts, cancelled-order.ts (the result and its pre-commit check)
     errors/          application-errors.ts
   infrastructure/
     config/          env.ts
@@ -61,7 +62,9 @@ src/
     app.ts           Express app factory (receives the routers)
     routes/  controllers/  schemas/  presenters/  middlewares/
                      schemas/user-id-schema.ts is shared by the portfolio and order routes;
-                     middlewares/require-json-media-type.ts guards the order route
+                     schemas/cancel-order-schemas.ts judges the absence of a body from
+                     the framing headers; middlewares/require-json-media-type.ts guards
+                     the submission route
   composition-root.ts
   main.ts
   migrate.ts         entry point of the one-off migration run
@@ -89,13 +92,14 @@ test/
 | `assertStorableOrder(size, price)` | Pure function | Size and price within the stored ranges (`MAX_ORDER_SIZE`, `MAX_PRICE_CENTS`) before the insert | INV-O1 |
 | `availableCash(state)`, `availableShares(state, instrumentId)` | Pure functions | Balances net of reservations (D3); shared by the evaluation and the financial-consistency check | INV-B1, INV-B2 |
 | `detectFinancialInconsistency(state)` | Pure function | D31 | INV-P6 |
+| `cancellationOutcome(status)` | Pure function | `cancellable` for `NEW`, `already-cancelled` for `CANCELLED`, `not-cancellable` for `FILLED` and `REJECTED` (FR-4.2, D47) | INV-O5 |
 | `valuePortfolio(state, instruments, closes)` | Pure function | Positions, total value, return, partial valuation (D1, D4–D6, D38, D39) | INV-P5, INV-P6 |
 
 A `REJECTED` decision is an outcome, not an error: it is returned as a value and persisted.
 
 There is no `Order` entity class and no `Quantity` class (order-submission plan, T11, approved 2026-12-09):
 - **Order submission** uses read-only value types (`NewOrder`, `SubmittedOrder`), pure functions and `bigint` quantities with explicit ranges, and reuses `Money` and `Fraction`.
-- **Cancel Order** evaluates in its own plan whether an `Order` entity with a `cancel()` behavior is needed.
+- **Order cancellation** does not need one either (cancel-order plan, P3): the transition is one decision on the status, `cancellationOutcome`; the use case reads a `StoredOrder` and checks the `CancelledOrder` result.
 
 ## 4. Use cases and ports
 
@@ -104,7 +108,7 @@ There is no `Order` entity class and no `Quantity` class (order-submission plan,
 | `GetPortfolio` | `ReadTransactionRunner`, which provides `UserRepository`, `OrderRepository`, `InstrumentRepository` and `MarketDataRepository` bound to the transaction | One `REPEATABLE READ READ ONLY` transaction shared by all its queries, without a user lock (ADR 0005 §4) |
 | `SearchInstruments` | `InstrumentSearch`, implemented on the general client | None: one statement in autocommit (search plan, T1 and T2) |
 | `SubmitOrder` | `TransactionRunner`, which provides `InstrumentRepository`, `MarketDataRepository`, `OrderRepository` with `OrderWriter`, and `OrderSubmissionRepository` bound to the transaction; `Clock` | Per-user lock, `READ COMMITTED` (ADR 0005); identity and order written in that transaction (ADR 0007) |
-| `CancelOrder` (Cancel Order, not built yet) | `OrderRepository`, `TransactionRunner` | Per-user lock |
+| `CancelOrder` | `TransactionRunner`, which provides `OrderCancellationRepository` (on the same `orders` repository) bound to the transaction | Per-user lock, `READ COMMITTED` (ADR 0005); the order read and updated in that transaction; `order_submissions` untouched (cancel-order plan, P2 and P4) |
 
 `ReadTransactionRunner.runReadOnly(work)` (`application/ports/read-transaction-runner.ts`) is the only way to read the portfolio. Its implementation, `DrizzleReadTransactionRunner`, creates the repositories inside the transaction, bound to it through a `TransactionBinding` that is closed when the transaction ends; no portfolio repository is bound to the general client (portfolio plan, T1).
 
@@ -124,7 +128,13 @@ There is no `Order` entity class and no `Quantity` class (order-submission plan,
    7. `Clock.now()`, `assertStorableOrder`, insert the order, record its identity, then `assertValidSubmittedOrder` on the result before the `COMMIT`. The use case catches nothing: every failure rolls both writes back.
 3. `http`: after the commit, respond `201` with the order, including `REJECTED` ones. The status codes follow section 8.
 
-**Cancel order:** the request carries the user id (D46), so `runForUser(userId)` locks that user directly, with no read before the lock (ADR 0005 §2). Under the lock, read the order by its id and that user, check the `NEW → CANCELLED` transition (INV-O5) and run the conditional update. Whether an `Order` entity models that transition is decided in the Cancel Order plan. The contract is in the [cancel-order spec](specs/cancel-order/spec.md).
+**Cancel order:** the request carries the user id (D46), so `runForUser(userId)` locks that user directly, with no read before the lock (ADR 0005 §2). Under the lock:
+1. `findOwned` reads the order by its id and that user: `404 order-not-found` when absent, an order of another user included. Invalid stored data is refused while reading (`500`).
+2. `cancellationOutcome` decides `409 order-already-cancelled`, `409 order-not-cancellable`, or the cancellation.
+3. `cancel` runs the conditional `UPDATE` on id, user and status `NEW`, writing only the status; no row matched is a defect (`500`).
+4. `assertValidCancelledOrder` checks the result before the `COMMIT`: invariants against the request and the order read (INV-O6), and the ranges that make every number representable (cancel-order plan, P5).
+
+`http` judges the absence of a body from the framing headers, never from the parsed body (plan, P1), and responds `200` with the cancelled order after the commit. The contract is in the [cancel-order spec](specs/cancel-order/spec.md).
 
 **Portfolio:** in one read-only snapshot (ADR 0005 §4), check that the user exists, then read the user's orders in chronological order, the instruments and the latest prices. Then `deriveAccountState`, `valuePortfolio` and the presenter (rounding, D27 and D34).
 
@@ -176,8 +186,8 @@ ADR 0002 (Accepted). In short:
 | Validation | zod failure | 400 |
 | Malformed request | Malformed JSON, oversized body, unsupported charset, malformed URL (only the recognized parser and router errors); a media type other than JSON on a JSON endpoint | 400, 413 or 415, without `detail` |
 | Invalid request (business) | `MONEDA` instrument, zero shares or more than can be stored, MARKET without price | 422 |
-| Not found | Unknown user, instrument or order | 404 |
-| Conflict | Cancelling a non-`NEW` order; identity reuse with different content (D41) | 409 |
+| Not found | Unknown user, instrument or order; an order of another user is `order-not-found` too (D46) | 404 |
+| Conflict | Cancelling an order already cancelled (`order-already-cancelled`) or one `FILLED` or `REJECTED` (`order-not-cancellable`), D47; identity reuse with different content (D41) | 409 |
 | Temporarily unavailable | No database connection obtained (PERS-02); a lock timeout or deadlock with a confirmed rollback. Technical, never a `REJECTED` order (D36, D45, ADR 0005 §5 and §6) | 503, retryable, without `Retry-After` (API-01); logged without exposing internals |
 | Unexpected | Anything else, including every commit-phase failure, a `BEGIN` failure, a connection lost before the commit and an unconfirmed rollback: the outcome may be unknown (D45) | 500, generic body, logged with its stack |
 

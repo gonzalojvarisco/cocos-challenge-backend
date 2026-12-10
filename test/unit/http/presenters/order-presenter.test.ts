@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { CancelledOrder } from '../../../../src/application/use-cases/cancelled-order.js';
 import type { SubmittedOrder } from '../../../../src/application/use-cases/submitted-order.js';
 import { Money } from '../../../../src/domain/shared/money.js';
 import { UnrepresentableNumberError } from '../../../../src/http/presenters/json-number.js';
-import { presentSubmittedOrder } from '../../../../src/http/presenters/order-presenter.js';
+import {
+  presentCancelledOrder,
+  presentSubmittedOrder,
+} from '../../../../src/http/presenters/order-presenter.js';
 
 const order: SubmittedOrder = {
   id: 12,
@@ -64,5 +68,88 @@ describe('presentSubmittedOrder (spec, section 4; AC-OR-13)', () => {
     expect(() => presentSubmittedOrder({ ...order, size: 2n ** 60n })).toThrow(
       UnrepresentableNumberError,
     );
+  });
+});
+
+const cancelled: CancelledOrder = {
+  id: 12,
+  userId: 1,
+  instrumentId: 47,
+  side: 'BUY',
+  type: 'LIMIT',
+  status: 'CANCELLED',
+  size: 10n,
+  price: Money.parse('900.50'),
+  datetime: new Date('2026-12-09T15:04:05.123Z'),
+};
+
+describe('presentCancelledOrder (cancel-order spec, section 4; plan, P6; AC-CN-07)', () => {
+  it('has exactly the fields of the contract, with status CANCELLED and the creation datetime', () => {
+    expect(presentCancelledOrder(cancelled)).toStrictEqual({
+      id: 12,
+      userId: 1,
+      instrumentId: 47,
+      side: 'BUY',
+      type: 'LIMIT',
+      status: 'CANCELLED',
+      quantity: 10,
+      price: 900.5,
+      datetime: '2026-12-09T15:04:05.123Z',
+    });
+  });
+
+  it.each([
+    ['a historical MARKET order', 'BUY', 100],
+    ['a historical CASH_IN', 'CASH_IN', 1],
+    ['a historical CASH_OUT', 'CASH_OUT', 1],
+  ] as const)('presents %s as stored (AC-CN-11)', (_, side, price) => {
+    const body = presentCancelledOrder({
+      ...cancelled,
+      side,
+      type: 'MARKET',
+      price: Money.parse(String(price)),
+    });
+    expect(body).toMatchObject({ side, type: 'MARKET', status: 'CANCELLED', price });
+  });
+
+  it('the lower and upper bounds of P5 are exact JSON numbers, never rounded', () => {
+    const lowest = presentCancelledOrder({
+      ...cancelled,
+      id: 1,
+      userId: 1,
+      instrumentId: 1,
+      size: 1n,
+      price: Money.fromCents(1n),
+    });
+    const largest = presentCancelledOrder({
+      ...cancelled,
+      id: 2147483647,
+      userId: 2147483647,
+      instrumentId: 2147483647,
+      size: 2147483647n,
+      price: Money.fromCents(9999999999n),
+    });
+
+    expect(lowest).toMatchObject({ id: 1, userId: 1, instrumentId: 1, quantity: 1, price: 0.01 });
+    expect(largest).toMatchObject({
+      id: 2147483647,
+      userId: 2147483647,
+      instrumentId: 2147483647,
+      quantity: 2147483647,
+      price: 99999999.99,
+    });
+    const text = JSON.stringify([lowest, largest]);
+    expect(text).toContain('"price":0.01');
+    expect(text).toContain('"price":99999999.99');
+    expect(JSON.parse(text)).toStrictEqual([lowest, largest]);
+  });
+
+  it('keeps the ADR 0002 check as an extra defense: an unrepresentable value throws', () => {
+    expect(() => presentCancelledOrder({ ...cancelled, size: 2n ** 60n })).toThrow(
+      UnrepresentableNumberError,
+    );
+    expect(() =>
+      presentCancelledOrder({ ...cancelled, price: Money.fromCents(2n ** 60n) }),
+    ).toThrow(UnrepresentableNumberError);
   });
 });

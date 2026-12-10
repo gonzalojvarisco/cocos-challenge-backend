@@ -338,6 +338,36 @@ In the first run, M-CN-09 failed its test only through the test's helper, which 
 
 M-CN-05 and M-CN-06 belong to Unit 2 (HTTP).
 
+### Unit 2 — HTTP and wiring (2026-12-10)
+
+**Tests added:** 89.
+
+| File | Tests |
+|---|---|
+| `test/unit/http/schemas/cancel-order-schemas.test.ts` | 31: `hasRequestContent` for each row of P1, path validation, errors reported together, the path allowlist |
+| `test/unit/http/presenters/order-presenter.test.ts` | 6 new (`presentCancelledOrder`): the contract, historical sides and types, the lower and upper bounds of P5 as exact JSON numbers, the ADR 0002 check beyond them |
+| `test/functional/orders/cancel-order-contract.test.ts` | 44: the response, every refusal, the body by framing (raw requests), V2, V3, ignored input, precedence, logs |
+| `test/functional/orders/cancel-order-portfolio.test.ts` | 8: BUY and SELL releases, the replay after a cancellation, an inconsistent user, historical orders |
+
+`test/support/order-app.ts` gains `postCancel`, and `rawRequest` no longer adds `Content-Length` when the test sets the framing itself (needed for chunked requests; no existing caller sets one).
+
+**Commands:** `npm run verify` passes (typecheck, lint, format, 70 test files with 1426 tests, build); `git diff --check` is clean.
+
+**Verifications:**
+- **V1 verified.** `Content-Length: 0` with `Content-Type: application/json` is accepted (the parser sets `{}`), and `{}` with content is refused, so only the framing tells them apart. A `text/plain` body, a body without `Content-Type` and a form body are refused, though the parser never reads them. A top-level `null` is refused by the parser itself, in strict mode, as `400 malformed-json`: the parser's precedence.
+- **V2 verified.** A malformed `Content-Length`, two conflicting `Content-Length` lines, and `Content-Length` together with `Transfer-Encoding` are answered `400` by Node's HTTP parser, without Problem Details: the application never sees them, and the order stays `NEW`.
+- **V3 verified.** A chunked request reaches the route with `Transfer-Encoding` and is refused, with content and without. An unread `text/plain` body is discarded by Node: on one keep-alive connection, the next request is answered normally (`400`, then `200`), and the bytes of the unread body, shaped as a request line, are never processed as a request. A standalone probe on Node 24.23.0 showed the same behavior.
+- **Supertest** sends `Content-Length: 0` for a `POST` without a body (M-CN-05 below): the common client case is the one P1 accepts.
+
+**Mutations:** each applied alone, as in Unit 1; the control run passes (75 tests).
+
+| # | Mutation | Verdict | Detected by |
+|---|---|---|---|
+| M-CN-05 | `Content-Length: 0` counted as content | Killed | `cancel-order-schemas` (`0` and `00`); `cancel-order-contract`: every request sent by supertest, and the raw `Content-Length: 0` cases, are answered `400` instead of `200`, `404` or `409` (24 tests) |
+| M-CN-06 | Content detected from `req.body`, so `{}` counts as no content | Killed | `cancel-order-contract` (12 tests): `{}`, `[]`, `text/plain`, a body without `Content-Type`, a form body and chunked requests are answered `200` and **cancel the order**, a real incorrect behavior; each is caught by the assertions on the status and on the stored order |
+
+**Portfolio and reserved shares:** the portfolio shows holdings, not reserved shares, so the release of a `SELL` is verified through the portfolio (unchanged holding and cash) and through a `MARKET` SELL of the whole holding, `REJECTED` before the cancellation and `FILLED` after it.
+
 ## 13. Deviations approved during Implement
 
 None.

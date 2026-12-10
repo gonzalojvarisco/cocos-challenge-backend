@@ -1,6 +1,7 @@
 import type { Express } from 'express';
 import type { Logger } from 'pino';
 import type { TransactionRunner } from './application/ports/transaction-runner.js';
+import { CancelOrder } from './application/use-cases/cancel-order.js';
 import { GetPortfolio } from './application/use-cases/get-portfolio.js';
 import { SearchInstruments } from './application/use-cases/search-instruments.js';
 import { SubmitOrder } from './application/use-cases/submit-order.js';
@@ -52,12 +53,14 @@ export function buildApplication(
   const runner = new DrizzleTransactionRunner(database.transactions, config.dbLockTimeoutMs);
   const transactions = options.decorateTransactionRunner?.(runner) ?? runner;
   const submitOrder = new SubmitOrder(transactions, new SystemClock());
+  // The same runner, decorated or not, so cancellations and submissions share the lock.
+  const cancelOrder = new CancelOrder(transactions);
   const app = createApp({
     logger,
     routers: [
       portfolioRouter(getPortfolio),
       searchRouter(searchInstruments),
-      ordersRouter(submitOrder),
+      ordersRouter(submitOrder, cancelOrder),
     ],
   });
 

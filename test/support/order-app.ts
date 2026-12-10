@@ -71,9 +71,24 @@ export interface RawResponse {
 }
 
 /**
+ * `POST /users/{userId}/orders/{orderId}/cancel` with no body, as a client
+ * sends it (cancel-order spec, section 4).
+ */
+export function postCancel(
+  app: Express,
+  userId: number | string,
+  orderId: number | string,
+  query = '',
+): request.Test {
+  return request(app).post(`/users/${userId}/orders/${orderId}/cancel${query}`);
+}
+
+/**
  * Sends a request byte for byte: the given header lines, in order (repeated
  * ones included), and the body if any. `Content-Length` is added only for a
- * body; without one the request has no framing at all, which is "no body".
+ * body, and only when the header lines set no framing of their own
+ * (`Content-Length` or `Transfer-Encoding`); without a body the request has
+ * no framing at all, which is "no body".
  */
 export async function rawRequest(
   app: Express,
@@ -86,7 +101,10 @@ export async function rawRequest(
   try {
     const { port } = server.address() as AddressInfo;
     const lines = [requestLine, 'Host: 127.0.0.1', 'Connection: close', ...headerLines];
-    if (body !== undefined) lines.push(`Content-Length: ${Buffer.byteLength(body)}`);
+    const framed = headerLines.some((line) =>
+      /^(content-length|transfer-encoding)\s*:/i.test(line),
+    );
+    if (body !== undefined && !framed) lines.push(`Content-Length: ${Buffer.byteLength(body)}`);
     const text = await new Promise<string>((resolve, reject) => {
       const socket = connect(port, '127.0.0.1');
       const chunks: Buffer[] = [];
