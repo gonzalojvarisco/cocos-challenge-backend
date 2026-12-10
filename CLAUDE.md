@@ -12,13 +12,13 @@ This file evolves with the project. Update it as each step is approved.
 
 **Current status:**
 - Phase 1: completed (steps 1.1 to 1.4).
-- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Current feature: Submit Order. Specification approved after Clarify (`docs/specs/submit-order/spec.md`; D41–D45). Plan approved (`docs/specs/submit-order/plan.md`; ADR 0005 and 0006 updated, ADR 0007 Accepted). Implemented in units 1–9 (`a67756b` to `c889276`) and documented in unit 10: deviations in plan section 17, evidence in `docs/specs/submit-order/implementation.md`. Next step: Verify, which needs approval to start. The feature is not closed.
+- Phase 2: in progress. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Submit Order: implemented, verified and closed (`docs/specs/submit-order/implementation.md`; `docs/audits/submit-order-review.md`: SO-01 to SO-03 resolved, SO-04 deferred to Phase 3 within PF-02). Next feature: Cancel Order. Next step: Specify, which needs approval to start.
 
 Pending:
-- Submit Order Verify: `/engineering-review submit-order`, then the Postman "Submit Order" folder and its run against the local API (README).
 - Q2, resolved in the Clarify step of Cancel Order.
+- Cancel Order: its concurrency scenarios CS-04, CS-05, CS-13 and CS-16 (`docs/domain/invariants.md`), and VAL-01 for its endpoint.
 - Deferred findings of the Foundation review (`docs/audits/foundation-review.md`), each in the step it names.
-- Deferred findings of the Portfolio review (`docs/audits/portfolio-review.md`): the `marketdata.close` part of PF-01 and PF-02, both in Phase 3.
+- Deferred findings of the Portfolio review (`docs/audits/portfolio-review.md`): the `marketdata.close` part of PF-01 and PF-02, both in Phase 3. PF-02 also covers the order responses (SO-04).
 - Phase 3 tasks in `docs/architecture.md`, section 14: development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use, instrument search under pool exhaustion (`500`, not `503`), `statement_timeout`.
 - Neon migration in Phase 3 (ADR 0003, "Pre-initialized databases"; Q6).
 
