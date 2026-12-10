@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-10
 - **Reviewed state:** `main` at `435f981`, with a clean working tree. Cancel Order commits: `edc9d86` (specification), `1640eb3` (plan), `7d6c5f2`, `937509e`, `435f981` (units 1–3); `78d6c15` and `cd64e07` update `CLAUDE.md` only.
-- **Status:** Report approved. No blocking findings. No Critical, High, Medium or Low findings. CN-01 (Informational) is accepted as a documented limitation, to be documented in the spec at the close of the feature. No defect in production code.
+- **Status:** Report approved. No blocking findings. No Critical, High, Medium or Low findings. CN-01 (Informational) is accepted as a documented limitation, documented in the spec at the close of the feature. No defect in production code. Update of 2026-12-10: the Postman folder ran (`3c7a55b`), VAL-01 was closed in foundation-review.md, and the feature is closed.
 
 This document is the single source of the review's findings. Other documents point here instead of repeating them. A finding's status is updated here when it is resolved.
 
@@ -34,7 +34,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 
 | Id | Title | Category | Severity | Resolution | Status |
 |---|---|---|---|---|---|
-| CN-01 | The response `datetime` has millisecond resolution; the stored `timestamp` has microsecond precision | Persistence, API contract | Informational | Accepted as a documented limitation; documented in the spec at the close of the feature. No change to code, schema or serialization | Accepted |
+| CN-01 | The response `datetime` has millisecond resolution; the stored `timestamp` has microsecond precision | Persistence, API contract | Informational | Accepted as a documented limitation; documented in the spec, section 4, at the close of the feature. No change to code, schema or serialization | Accepted |
 
 ### CN-01 — Millisecond resolution of the response `datetime`
 
@@ -51,7 +51,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 - **Affected:** spec, section 4 (`datetime`: "the creation time, unchanged"). It holds for the stored value; the response represents it to the millisecond.
 - **Impact:** none for orders created through the API or for the seed. For a manually inserted row with sub-millisecond precision, the response `datetime` differs from the stored one by less than 1 ms, and the stored value is unchanged.
 - **Decision:** accepted as a documented limitation. No change to code, schema or serialization. The optional regression test (a stored `datetime` with microseconds, checked through `datetime::text` after the cancellation) is not added.
-- **Resolution:** the limitation is documented in the spec during the formal close of the feature, distinguishing the precision stored by PostgreSQL from its representation through a JavaScript `Date`.
+- **Resolution:** documented in the spec, section 4 ("Successful response"), at the formal close of the feature. The spec distinguishes the precision stored by PostgreSQL (microseconds) from its representation through a JavaScript `Date` (milliseconds), and states that the cancellation never writes `datetime`. The finding stays Informational and Accepted.
 
 ## Earlier findings that apply
 
@@ -59,7 +59,7 @@ Tracked in [foundation-review.md](foundation-review.md), [portfolio-review.md](p
 
 | Id | Status after this review | Evidence |
 |---|---|---|
-| VAL-01 | Implemented and verified for order cancellation (`937509e`). Its entry in foundation-review.md is updated during the close of the feature | `hasRequestContent` (`src/http/schemas/cancel-order-schemas.ts`, line 25) judges the body from the framing headers alone (P1). AC-CN-12 is covered by `cancel-order-contract` with raw requests and by `cancel-order-schemas`. V1–V3 were verified. Mutations M-CN-05 and M-CN-06 were killed; under M-CN-06, bodies such as `{}` and `text/plain` cancelled the order. |
+| VAL-01 | Implemented and verified for order cancellation (`937509e`). Its entry in foundation-review.md was closed at the close of the feature | `hasRequestContent` (`src/http/schemas/cancel-order-schemas.ts`, line 25) judges the body from the framing headers alone (P1). AC-CN-12 is covered by `cancel-order-contract` with raw requests and by `cancel-order-schemas`. V1–V3 were verified. Mutations M-CN-05 and M-CN-06 were killed; under M-CN-06, bodies such as `{}` and `text/plain` cancelled the order. |
 | VAL-02 | Stays resolved | By inspection: `formatCancelOrderPath` (line 48) maps error paths through an allowlist (`userId`, `orderId`, otherwise `body`). The access log records the route pattern only, covered by the logs test of `cancel-order-contract`. |
 | SEC-01 | Stays resolved | By inspection: the error serializer is unchanged. The new error classes (`InvalidCancelledOrderError`, `InvalidStoredDataError`) carry static messages, and the `404` and `409` responses carry a static `detail`. No request value is echoed (AC-CN-06). |
 | PERS-03 | Stays resolved | By inspection: `datetime` is read only through Drizzle, with `select` in `findOwned` and `returning` in `cancel`, through the same column map. V4 and the integration test at line 233 show that the instant is equal across creation, read and cancellation. |
@@ -105,11 +105,9 @@ Tracked in [foundation-review.md](foundation-review.md), [portfolio-review.md](p
 - **Not repeated:** the audit of the cross-cutting components unchanged by the feature (runner, lifecycle, global parser, error serializer), verified in the order submission review.
 - **CN-01:** the response `datetime` has millisecond resolution, accepted as a documented limitation.
 - **Phase 3, unchanged:** PF-02, now including the cancellation responses; the Foundation findings deferred to their own steps.
-- **Neon and Postman:** not exercised in this review.
+- **Neon:** not exercised.
+- **Postman:** the "Cancel Order" folder was added and run after the review (`3c7a55b`): two Collection Runner runs of the whole collection, 92 of 92 tests each, against a disposable local stack (README, "Postman collection"). It does not exercise `503` or `500`.
 
 ## Pending
 
-At the close of the feature, outside this review:
-- document CN-01 in the spec;
-- update the VAL-01 entry in foundation-review.md;
-- the "Cancel Order" Postman folder, the README, the statuses of spec.md, plan.md and architecture.md, and `CLAUDE.md`.
+- None for this review. The close of the feature documented CN-01 in the spec and closed VAL-01 in foundation-review.md. PF-02 stays deferred to Phase 3, now including the cancellation responses ([portfolio-review.md](portfolio-review.md)).

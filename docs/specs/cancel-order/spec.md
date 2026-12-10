@@ -1,6 +1,6 @@
 # Cancel Order — Specification
 
-- **Status:** Approved (2026-12-10). Specify and Clarify completed; Q2 and Q24 to Q28 resolved (section 9). Section 4 refined with the [plan](plan.md) (P1, body detection). Next step: Implement, which needs approval to start.
+- **Status:** Completed (2026-12-10). Approved (2026-12-10); Specify and Clarify completed; Q2 and Q24 to Q28 resolved (section 9). Section 4 refined with the [plan](plan.md) (P1, body detection). Implemented in units 1–3 (`7d6c5f2`, `937509e`, `435f981`); the evidence is in the plan, section 12. Verify completed ([cancel-order-review.md](../../audits/cancel-order-review.md)): no findings above Informational; CN-01 accepted and documented in section 4. Postman `Cancel Order` folder (`3c7a55b`) run against the local API (README, "Postman collection").
 - **Feature:** cancel a `NEW` order of a user.
 - **Origin:** an approved scope extension (D12, I3). The statement defines the `CANCELLED` status and the rule that only `NEW` orders can be cancelled, but lists no cancellation endpoint.
 - **Requirements:** FR-4.1 to FR-4.5, NFR-1, NFR-2, NFR-9, NFR-10 ([requirements.md](../../requirements.md)).
@@ -118,6 +118,7 @@ POST /users/1/orders/12/cancel HTTP/1.1
 
   Which components can be shared with order submission without weakening its guarantees is decided in the plan.
 - The response carries no balances: the portfolio is their source. There is no `Location` header.
+- **Precision of `datetime` (CN-01, [cancel-order-review.md](../../audits/cancel-order-review.md)):** PostgreSQL stores `orders.datetime` as a `timestamp` with microsecond precision. The API reads it as a JavaScript `Date`, whose resolution is the millisecond, so the response represents the stored value to the millisecond. A sub-millisecond part, which could come from a write outside the API, is truncated in the response only. The cancellation never writes `datetime`: the stored value stays unchanged, whatever its precision. Accepted as a documented limitation.
 - A stored value that the domain refuses is invalid stored data: `500 internal-error`, and nothing changes.
 
 ### Errors
@@ -220,7 +221,7 @@ Earlier findings that apply ([foundation-review.md](../../audits/foundation-revi
 
 | Finding | Stage |
 |---|---|
-| VAL-01 | Decided here (section 4). Implemented and verified in Implement and Verify |
+| VAL-01 | Decided here (section 4). Implemented (`937509e`) and verified in Implement and Verify; resolved for this endpoint |
 | VAL-02 | The root marker `body`, as in order submission |
 | SEC-01 | The allowlist serializer, reviewed again in Verify |
 | API-01 | No `Retry-After`, as decided (ADR 0005 §5) |

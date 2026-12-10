@@ -2,7 +2,7 @@
 
 REST API for the Cocos backend challenge: portfolio, asset search, and order submission and cancellation.
 
-> **Status:** in development. The portfolio, asset search and order submission endpoints are available and verified; order cancellation is not implemented yet. Errors use the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details format.
+> **Status:** Phase 2 completed. The portfolio, asset search, order submission and order cancellation endpoints are implemented and verified. Phase 3 (Hardening & Delivery) is pending. Errors use the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details format.
 
 ## Prerequisites
 
@@ -175,6 +175,41 @@ curl -i -X POST http://localhost:3000/users/1/orders \
 
 The examples' values are illustrative: they depend on the data in the database.
 
+### `POST /users/{userId}/orders/{orderId}/cancel`
+
+Cancels a `NEW` order of the user. The contract and the rules are in [docs/specs/cancel-order/spec.md](docs/specs/cancel-order/spec.md).
+
+```sh
+curl -i -X POST http://localhost:3000/users/1/orders/12/cancel
+```
+
+`200 OK`, with the cancelled order:
+
+```json
+{
+  "id": 12,
+  "userId": 1,
+  "instrumentId": 47,
+  "side": "BUY",
+  "type": "LIMIT",
+  "status": "CANCELLED",
+  "quantity": 10,
+  "price": 900.5,
+  "datetime": "2026-12-09T15:04:05.123Z"
+}
+```
+
+- **Effect:** only the status changes, to `CANCELLED`. Every other attribute is as stored; `datetime` is the creation time, in ISO 8601 UTC, to the millisecond. The order's reservation is released, cash for a `BUY` and shares for a `SELL`; the cash balance and the holdings do not change, and the next portfolio read reflects the release.
+- **No body:** a request with `Content-Length` greater than 0, even `{}`, or with `Transfer-Encoding`, is `400 validation-failed` on `body`. No body, or `Content-Length: 0`, is accepted. The query string and `Idempotency-Key` are ignored.
+- **Ownership:** an order of another user is answered as an unknown order. This is not authentication: any client can name any user.
+- **Errors** are Problem Details with a stable `code`: `400 validation-failed`, `404 user-not-found` or `order-not-found`, `409 order-already-cancelled` (already `CANCELLED`) and `409 order-not-cancellable` (`FILLED` or `REJECTED`).
+- **`503 temporarily-unavailable`:** as for order submission. This attempt changed nothing, though an earlier attempt may have cancelled the order. There is no `Retry-After` header.
+- **`500 internal-error`:** makes no claim: the cancellation may or may not have been committed.
+- **Retrying safely:** after a `503`, a `500` or no response, send the same request again. A `200` or a `409 order-already-cancelled` both mean that the order is cancelled and its reservation was released once.
+- **The original submission** of a cancelled order, replayed with its key and body, still returns its original `201` body, with status `NEW`.
+
+The example's values are illustrative: they depend on the data in the database.
+
 ## Postman collection
 
 The [`postman/`](postman/) directory has a Postman collection for manual checks of the API, with one folder per implemented feature, and a `Local` environment.
@@ -269,5 +304,5 @@ One test file, or one test: `npx vitest run <file> -t "<test name>"`. The databa
 - [Requirements](docs/requirements.md) and [decisions and assumptions](docs/assumptions.md)
 - [Financial invariants](docs/domain/invariants.md)
 - [Architecture](docs/architecture.md) and [ADRs](docs/adr/)
-- Feature specifications and plans: [portfolio](docs/specs/portfolio/), [search instruments](docs/specs/search-instruments/), [submit order](docs/specs/submit-order/) (with its [implementation record](docs/specs/submit-order/implementation.md))
+- Feature specifications and plans: [portfolio](docs/specs/portfolio/), [search instruments](docs/specs/search-instruments/), [submit order](docs/specs/submit-order/) (with its [implementation record](docs/specs/submit-order/implementation.md)), [cancel order](docs/specs/cancel-order/)
 - [Technical reviews](docs/audits/)

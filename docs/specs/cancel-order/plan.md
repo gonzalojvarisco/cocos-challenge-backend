@@ -1,6 +1,6 @@
 # Cancel Order — Technical plan
 
-- **Status:** Approved (2026-12-10), including P1–P9 and the precisions CP-01 to CP-04. Next step: Implement, which needs approval to start.
+- **Status:** Completed (2026-12-10). Approved (2026-12-10), including P1–P9 and the precisions CP-01 to CP-04. Implemented in units 1–3 (`7d6c5f2`, `937509e`, `435f981`), with no deviations (section 13); the evidence and the final results are in section 12. Verify completed ([cancel-order-review.md](../../audits/cancel-order-review.md)), with CN-01 (Informational) accepted and documented in the spec; Postman `Cancel Order` folder (`3c7a55b`) run against the local API (README, "Postman collection").
 - **Baseline:** commit `78d6c15`; [spec.md](spec.md) (Approved; section 4 refined by P1).
 - **Scope:** how the approved specification is built. Rules are referenced by id (`D#`, `A#`, `INV-*`, `CS-*`, `AC-*`) and not restated.
 
@@ -437,7 +437,18 @@ In (b) the proxy observed the server's confirmation (`CommandComplete` `COMMIT`,
 - Unit 2: `postCancel` and the framing rule of `rawRequest` in the test support.
 - Unit 3: a second CS-16 injection point (`beforeCommit`), the competing form of CS-05 alongside the forced one, and the `MARKET` SELL of 1 that shows available shares are 0 in the CS-13 fixture.
 
-**Limitations:** the lost-confirmation case relies on the test-only proxy (section 11). Postman, VAL-01 and the Engineering Review are pending, after this plan's units.
+**Limitations:** the lost-confirmation case relies on the test-only proxy (section 11). The response `datetime` has millisecond resolution (CN-01, below).
+
+### Verify (2026-12-10)
+
+- **Engineering Review** (`f313532`): read-only, on `435f981`. Its findings are recorded in [cancel-order-review.md](../../audits/cancel-order-review.md), their single source. No Critical, High, Medium or Low findings. CN-01 (Informational): PostgreSQL stores `datetime` with microsecond precision, and the response represents it as a JavaScript `Date`, to the millisecond. Accepted, and documented in the spec, section 4. VAL-01 resolved for this endpoint (`937509e`).
+- **Postman** (`3c7a55b`): a `Cancel Order` folder of 10 requests. The whole collection ran twice in a row with the Collection Runner, against a disposable Docker Compose stack: 92 of 92 tests in each run (Cancel Order 27), none failed or skipped (README, "Postman collection").
+- **Final results:**
+  - 1438 automated tests in 72 files (`npm run verify` at the end of Unit 3; the close is documentation only, so it was not run again);
+  - 10 mutations, all killed;
+  - V1–V4 verified;
+  - 120 of 120 tests in the repeated runs of Unit 3;
+  - Postman: 92 of 92 tests in each of two runs.
 
 ## 13. Deviations approved during Implement
 

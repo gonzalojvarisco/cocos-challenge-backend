@@ -45,7 +45,7 @@ Order submission and cancellation are financial operations.
   - the key-share lock that the composite foreign key of `order_submissions` takes on the order the same transaction has just inserted;
   - the key-share lock that an `orders` insert takes on its `instruments` row, compatible with the key-share locks of other users' inserts. Nothing in the application locks `instruments` rows in a stronger mode.
 - **No two users:** an operation never locks two users' rows. If a future operation needs that, it must lock them in ascending user id order, and this ADR must be updated.
-- **Cancellation:** the order is read once before the lock, **only** to find its owner, and that result is discarded. Under the lock the order is re-read and the decision is made on that second read. If Q2 makes the request carry the user id, the pre-lock read disappears: lock that user, then verify ownership under the lock.
+- **Cancellation:** the order is read once before the lock, **only** to find its owner, and that result is discarded. Under the lock the order is re-read and the decision is made on that second read. If Q2 makes the request carry the user id, the pre-lock read disappears: lock that user, then verify ownership under the lock. **Resolved (2026-12-10):** Q2 was resolved as D46, so the request carries the user id and there is no read before the lock; implemented with order cancellation (`7d6c5f2`; cancel-order spec, section 3).
 
 ### 3. Deadlocks are not ruled out absolutely
 

@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-08
 - **Reviewed state:** `main` at `69a92d5`, with a clean working tree. Portfolio commits: `dfe3607`, `d37f45b`, `09534b5`, `09ebbfd`, `69a92d5`.
-- **Status:** Report approved. No blocking findings. PF-01 and PF-02 deferred, PF-03 and PF-04 resolved at the close of the feature, PF-05 accepted. Update of 2026-12-09: PF-01 resolved for `orders.price` by order submission (`6c14338`); its `marketdata.close` part stays deferred to Phase 3.
+- **Status:** Report approved. No blocking findings. PF-01 and PF-02 deferred, PF-03 and PF-04 resolved at the close of the feature, PF-05 accepted. Update of 2026-12-09: PF-01 resolved for `orders.price` by order submission (`6c14338`); its `marketdata.close` part stays deferred to Phase 3. Update of 2026-12-10: the scope of PF-02 includes the order cancellation responses ([cancel-order-review.md](cancel-order-review.md)); it stays deferred to Phase 3.
 
 This document is the single source of the review's findings. Other documents point here instead of repeating them. A deferred finding is checked in the step its "Resolution" names, and its status is updated here when it is resolved.
 
@@ -27,7 +27,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 | Id | Title | Category | Severity | Resolution | Status |
 |---|---|---|---|---|---|
 | PF-01 | `CHECK (price > 0)` admits `NaN`; such an order makes the user's portfolio fail with 500 permanently | Persistence, data integrity | Low | Order submission: its migrations, with TEST-02 and the update of ADR 0006. The `marketdata.close` constraint: Phase 3, with D38 | `orders.price`: resolved in `6c14338`. `marketdata.close`: deferred |
-| PF-02 | Responses with financial data carry no `Cache-Control`, and carry a weak `ETag` | Security (OWASP API8) | Low | Phase 3, as a cross-cutting HTTP security decision; its scope includes the order responses (SO-04) | Deferred |
+| PF-02 | Responses with financial data carry no `Cache-Control`, and carry a weak `ETag` | Security (OWASP API8) | Low | Phase 3, as a cross-cutting HTTP security decision; its scope includes the order submission responses (SO-04) and the order cancellation responses | Deferred |
 | PF-03 | Stale status lines in the spec and the plan | Documentation | Low | Close of the portfolio feature | Resolved |
 | PF-04 | The functional test of AC-PF-27 reaches the 500 through `cashBalance`, not `marketValue` | Testing | Informational | Close of the portfolio feature: test names or comments only | Resolved |
 | PF-05 | Residual risk in the price lookup of `GetPortfolio` | Code | Informational | None | Accepted |
@@ -56,6 +56,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 - **Regression test:** a functional test that requires `Cache-Control: no-store`.
 - **Decision:** Deferred to Phase 3, as a cross-cutting HTTP security decision.
 - **Scope extended by the order submission review (2026-12-09, SO-04 in [submit-order-review.md](submit-order-review.md)):** the decision also covers the responses of `POST /users/{userId}/orders`. The `201` carries financial content (the submitted order); the `409`, `422` and `503` are Problem Details with static content and no financial values. A `503` was reproduced with a weak `ETag` and no `Cache-Control`; by inspection, the other responses carry them too.
+- **Scope extended by the order cancellation review (2026-12-10, [cancel-order-review.md](cancel-order-review.md)):** the decision also covers the responses of `POST /users/{userId}/orders/{orderId}/cancel`. The `200` carries financial content (the cancelled order, with its quantity and price); the `400`, `404`, `409` and `503` are Problem Details with static content and no financial values. By inspection, not reproduced: they are all sent through Express's `res.send` (the `200` through `res.json`), which adds the weak `ETag`, like the order submission responses.
 
 ### PF-03 — Stale status lines
 
