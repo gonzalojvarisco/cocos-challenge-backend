@@ -1,0 +1,315 @@
+# Phase 3, Hardening & Delivery — Assessment and plan
+
+- **Status:** Approved (2026-12-10). Step 3.1 (Assessment & Planning) completed; steps 3.2 to 3.5 not started.
+- **Baseline:** commit `131c83b` (Phase 2 completed).
+- **Scope:** the open items left by Phases 1 and 2, the Neon migration, the final verification and the delivery. Findings are referenced by id and not restated: each one stays recorded in its audit ([docs/audits/](../../audits/)), in [architecture.md](../../architecture.md), section 14, or in [ADR 0003](../../adr/0003-persistence-and-migrations.md).
+
+No new feature, endpoint, dependency, migration or authentication. The functional, financial and transactional guarantees of Phase 2 do not change.
+
+## 1. Steps and gates
+
+| Step | Content | Section |
+|---|---|---|
+| 3.1 Assessment & Planning | This plan | 2 |
+| 3.2 Hardening | Units H1 and H2 | 3 |
+| 3.2b Persistent local stack | Controlled update, after H2 and before H3 | 4 |
+| 3.2 Hardening | Unit H3, which closes the Hardening decisions | 3 |
+| 3.3 Database & Neon | Migration of the provided database | 5 |
+| 3.4 Final Verification | `/engineering-review full`, then the criteria and evidence | 6 |
+| 3.5 Delivery | Checklist and push | 7 |
+
+The order is H1 → H2 → 3.2b → H3 → 3.3 → 3.4 → 3.5.
+
+Each step, each unit and each commit needs explicit approval. The following operations need their own authorization, independent of the approval of this plan and of each other:
+
+- updating the persistent local stack (section 4);
+- connecting to Neon, for any purpose;
+- creating a Neon branch;
+- migrating any persistent data (the local volume, a Neon branch, the original Neon database);
+- the push to `origin`.
+
+## 2. Assessment outcome
+
+| Item | Origin | Decision | Where |
+|---|---|---|---|
+| E-01 Final README | README ("completed in Phase 3") | Resolve | H3 (limitations), 3.4 (verified results), 3.5 |
+| E-02 Neon migration | ADR 0003, Q6, A7, N2 | Resolve | 3.3 |
+| N3 API through the Neon pooler | This assessment (section 5.1) | Verify during 3.3 | 3.3 |
+| E-03 Final verification | This assessment | Resolve | 3.4 |
+| E-04 Status of every open item in the docs | This assessment | Resolve | H3, then 3.3 to 3.5 for their own steps |
+| E-05 Push | This assessment | Resolve, only with explicit authorization | 3.5 |
+| PF-02, SO-04 and the cancellation responses | portfolio-review, submit-order-review, cancel-order-review | Resolve: `Cache-Control: no-store` on every response, `ETag` disabled | H1 |
+| ERR-02 | foundation-review | Resolve | H1 |
+| OPS-02 | foundation-review | Resolve | H2 |
+| Docker base images | architecture.md §14 | Resolve: exact version tags, not digests | H2 |
+| ADR 0006 wording on index use | architecture.md §14 | Resolve (documentation only) | H3 |
+| PF-01, `marketdata.close` part (D38) | portfolio-review | Accepted limitation. No migration `0006`. SO-02 is kept | H3 |
+| Instrument search under pool exhaustion (`500`, not `503`) | ADR 0005 §5, architecture.md §14 | Accepted limitation | H3 |
+| `statement_timeout` | architecture.md §14 | Accepted limitation | H3 |
+| SEC-02 | foundation-review | Accepted limitation; no role scripts, no permission changes in PostgreSQL or Neon | H3 |
+| OPS-03 | foundation-review | Accepted limitation | H3 |
+| Type declarations in the production image | architecture.md §14 | Accepted limitation | H3 |
+| Development dependency advisories | architecture.md §14 | Accepted limitation, re-evaluated in 3.4 | H3, 3.4 |
+| OPS-04 | foundation-review | Discarded: BuildKit reuses the layers of the second build | H3 |
+| Q-01 | foundation-review | Discarded: a refactoring with no functional value | H3 |
+| CN-01 | cancel-order-review | Stays an accepted limitation; no action | — |
+| `.claude/skills/engineering-review` | Repository | Kept in the repository | — |
+| Version tag | This assessment | Not created for now | — |
+
+The assessment found no real vulnerability in the delivered scope. Production dependencies had 0 advisories (`npm audit --omit=dev`, 2026-12-10), and no Neon host or credential appears in the Git history.
+
+## 3. Hardening units (3.2)
+
+H1 and H2 come first. The persistent local stack update (section 4) follows H2 and precedes H3, so that H3 closes the Hardening decisions once every Hardening change is in place.
+
+### H1 — HTTP responses
+
+**Content:**
+- **PF-02, SO-04 and the cancellation responses:**
+  - a middleware sets `Cache-Control: no-store` on every response;
+  - it is registered in `createApp` before the JSON parser, so parser errors (`400`, `413`, `415`), `404` for unknown routes and `500` carry it as well;
+  - `app.set('etag', false)` removes the weak `ETag`.
+- **ERR-02:**
+  - the access log in `request-context.ts` also covers a request whose connection closes before the response is finished;
+  - it logs exactly one line per request, with the same allowlisted fields, and marks the aborted ones.
+
+**Tests:**
+- Functional tests of the headers on the four endpoints, on success and on error, including a parser error and an unknown route: `Cache-Control: no-store` is present and `ETag` is absent.
+- A functional test of an aborted request:
+  - it is held in flight with the existing synchronization helpers (`Gate`), with no sleeps;
+  - it is aborted from the client;
+  - exactly one log line is written, marked as aborted, with no request content.
+- The existing tests stay green.
+
+**Postman:**
+- one representative header assertion per folder (Portfolio, Search, Submit Order, Cancel Order);
+- in H1, the collection is only checked as valid JSON and formatted. The full manual Collection Runner run is reserved for 3.4.
+
+**Documentation:**
+- the PF-02, SO-04 and ERR-02 records in their audits, with the resolving commit;
+- the README, only where it describes response headers or logging.
+
+### H2 — Image and environment
+
+**Content:**
+- **OPS-02:** `--enable-source-maps` in the `CMD` of the `Dockerfile`, and in the `migrate` command of `docker-compose.yml`.
+- **Base images, pinned to exact version tags in three places:**
+  - `node:24.x.y-alpine` in both `Dockerfile` stages;
+  - `postgres:18.x` in `docker-compose.yml`;
+  - `postgres:18.x` in `test/support/postgres-global-setup.ts`.
+- **Tag selection:**
+  - the latest available patch release of each major version at the time of H2, confirmed to exist before it is used;
+  - the PostgreSQL tag must not be older than the minor version of the persistent local volume, which is read in section 4, step 1.
+- **Documentation:** the README sections that name the tags (running the scripts without Node, "Verified environment"), and architecture.md, sections 9 and 14.
+
+**Verification:**
+- `npm run verify` against the pinned PostgreSQL image;
+- the image built in a disposable Compose project (`docker compose -p <disposable>`, alternative ports), removed afterwards with `down -v --rmi local`;
+- a controlled error inside the built image shows stack frames in `src/`;
+- the image still runs as the `node` user, with no development dependency other than the accepted type declarations.
+
+### H3 — Closure of the Hardening decisions (documentation only)
+
+**Content:**
+- **ADR 0006:** the index use is stated as possible ("the queries are written so that PostgreSQL can use the index"), not as observed. With the seed volumes the planner may choose a sequential scan.
+- **The accepted limitations of section 2,** each recorded once in its own source:
+  - **SEC-02,** in [foundation-review.md](../../audits/foundation-review.md), as *Accepted limitation*, not *Resolved*. The record includes the minimum privileges recommended for a production deployment:
+    - an application role with no ownership, and `CONNECT` and `USAGE` on the schema;
+    - on `users`: `SELECT`, plus `UPDATE` on at least one column, which PostgreSQL requires for `SELECT … FOR UPDATE`;
+    - on `instruments` and `marketdata`: `SELECT`;
+    - on `orders`: `SELECT`, `INSERT` and column-level `UPDATE (status)`, with no `DELETE`;
+    - on `orders_id_seq`: `USAGE`;
+    - on `order_submissions`: `SELECT` and `INSERT`;
+    - nothing on the `drizzle` schema and no DDL;
+    - migrations under a separate owner role.
+
+    It also records that the role provided for Neon owns the tables, which is not least privilege either, and that changing it is outside the challenge (ADR 0003).
+  - **The `marketdata.close` part of PF-01,** in [portfolio-review.md](../../audits/portfolio-review.md):
+    - the code already fails closed: `NaN` gives `500`, and zero or negative gives "no price";
+    - a constraint on reference data written outside the API could reject future loads;
+    - SO-02 is kept.
+
+    D38 in assumptions.md and the note in ADR 0006 are aligned.
+  - **Instrument search under pool exhaustion,** in ADR 0005 §5.
+  - **`statement_timeout`, the type declarations and the development advisories,** in architecture.md §14.
+  - **OPS-03 (accepted), and OPS-04 and Q-01 (discarded),** in foundation-review.md.
+- **architecture.md:** section 14 gives each item its final status with a link to its record. Section 16 marks the Hardening items as closed. The Neon migration, the final verification and the delivery stay **pending**.
+- **README:** a short "Known limitations" section, with one line per limitation and a link to its record. It does not restate them.
+- **CLAUDE.md:** the status and the pending items, in a separate commit.
+
+H3 never declares 3.3, 3.4 or 3.5 completed.
+
+### Proposed commits (each needs approval)
+
+| Unit | Commits |
+|---|---|
+| H1 | `fix(http): disable caching of API responses` (middleware, `ETag`, tests, Postman assertions); `fix(logging): log requests aborted by the client` |
+| H2 | `build(docker): pin base images and enable source maps` |
+| H3 | `docs(hardening): record hardening decisions and accepted limitations`; `docs: update CLAUDE.md for hardening` |
+
+## 4. Persistent local stack update (3.2b, after H2 and before H3)
+
+This is the `cocos-challenge-backend` project, with the `postgres-data` volume and the API on `:3000`. It was built before Submit Order and has migrations `0000` to `0002`. The update needs explicit authorization.
+
+**Rules:**
+- the volume and its data are preserved;
+- `database.sql` never runs again: the volume is not empty, so the init scripts are skipped;
+- no `down -v`, no `docker volume rm`, no prune;
+- no pre-existing container or volume is removed.
+
+**Procedure:**
+1. **Read-only inspection:**
+   - the server version (`SELECT version()`), which bounds the PostgreSQL tag chosen in H2;
+   - row counts per table;
+   - the Drizzle history;
+   - the constraints and indexes.
+2. **Backup, defined and checked before any migration:**
+   - `pg_dump` of the database to a file outside the repository;
+   - restored once into a disposable PostgreSQL container of the pinned tag, removed with `docker rm -fv`;
+   - row counts and history compared with step 1.
+   - The fate of the dump file after the step is decided before it is created.
+3. **Compatibility of the pinned PostgreSQL image:**
+   - same major version, and a minor version not older than the one in step 1, so the on-disk format is compatible;
+   - the `db` container is recreated on the same volume, and its healthcheck and version are checked before anything else runs.
+4. **Migration:** the rebuilt `migrate` service applies `0003` to `0005`, then the rebuilt `api` starts.
+5. **Inspection after the migration:**
+   - the history contains `0000` to `0005`;
+   - the constraints and the `order_submissions` table exist;
+   - the row counts of the existing tables are unchanged.
+6. **API check on `:3000`:** status codes and response shapes only, with no individual financial data printed.
+
+**Failure:**
+- a failure of the migrator does not prove that nothing changed;
+- the effective state is inspected first, as in step 5;
+- the recovery action (fix forward, or restore from the dump) is then proposed and needs its own approval.
+
+## 5. Database & Neon (3.3)
+
+### 5.1 Pending confirmations
+
+| Id | Question | Status |
+|---|---|---|
+| Q6 | Console access to the Neon project; whether branches and point-in-time restore are available | Pending |
+| A7 | That no other application uses the database | Pending confirmation (approved as an assumption) |
+| N2 | The migrator uses a direct connection, not the pooler | Approved in principle. The variable is still pending: the user adds it to `.env.neon`, for example `MIGRATION_DATABASE_URL`, unversioned |
+| N3 | The API passes `idle_in_transaction_session_timeout` as a startup parameter (`database.ts`); the Neon pooler might reject it | Pending; verified on a branch, or in the read-only API check |
+| Backup | Branch or point-in-time restore, or `pg_dump` | Pending; decided after Q6 |
+
+### 5.2 Handling of credentials
+
+- `.env.neon` is never read, printed or loaded automatically. It reaches a disposable container only through `--env-file`.
+- Connection strings never appear in a command-line argument, a log or a terminal output:
+  - commands name variables, never values;
+  - a different variable is mapped inside the container (`sh -c '… DATABASE_URL="$MIGRATION_DATABASE_URL" …'`, with no tracing);
+  - output is limited to status lines, counts and versions.
+- **Inspected:** the API and the migrator log errors through an allowlist that never includes messages other than the static `ApplicationError` ones (ADR 0008). Connection errors therefore cannot reach the logs with a host or a password.
+- No credential, personal data or individual financial data is written to the repository or the documentation.
+
+### 5.3 Procedure
+
+Each step needs approval.
+
+1. **Preconditions:**
+   - Q6 and A7 answered;
+   - N2 variable available;
+   - the backup strategy decided;
+   - H1 and H2 committed. The migration uses the final image.
+2. **Read-only inspection** of the original database, immediately before, with `scripts/db/inspect-existing-database.sql`. It already covers `0003` to `0005`.
+3. **Recovery procedure, defined in writing and rehearsed before the original database is migrated.** Creating a branch is not by itself a verified restore.
+   - **With branches:**
+     - create a branch of the original database;
+     - rehearse the documented restore mechanism once, on the branch or from a point in time;
+     - check the counts and the history after the rehearsal.
+   - **Without branches:**
+     - `pg_dump` of the original database to a file outside the repository;
+     - restore it once into a disposable PostgreSQL 18 container, and compare the counts and the history.
+4. **Branch path (if available):**
+   - run the migrator against the branch;
+   - verify there the four endpoints, including the writes (order submission and cancellation), and N3;
+   - every write stays in the branch.
+5. **Migration of the original database:**
+   - only the migrator, through the direct connection;
+   - no test writes, ever.
+6. **Inspection after the migration:**
+   - history `0000` to `0005`, and the constraints and indexes;
+   - row counts unchanged.
+
+   On a failure, the effective state is inspected before any recovery is proposed (section 4, "Failure").
+7. **Read-only API check against the original database:**
+   - Portfolio and Search only;
+   - status codes and response shapes, with no individual data printed;
+   - N3, if the branch path was not available.
+8. **Record** in [neon-inspection.md](../../audits/neon-inspection.md) and the README:
+   - date, versions and results;
+   - exactly which endpoints were verified, and whether on a branch or on the original database;
+   - "the four endpoints against Neon" is never claimed when only Portfolio and Search ran on the original database.
+
+**If N3 fails,** the options are presented for approval, and neither is applied without it:
+- the direct connection for the API;
+- moving the setting to a transaction-local `set_config`, as `lock_timeout` already is. This is a small code change with its own test.
+
+## 6. Final Verification (3.4)
+
+### 6.1 Engineering review
+
+`/engineering-review full` runs first, invoked manually by the user, before the final verification of the delivery candidate. Its scope is proportionate and focused on:
+
+- the changes introduced during Hardening;
+- cross-cutting security and architectural consistency;
+- the preservation of the financial and transactional guarantees;
+- configuration, dependencies and reproducibility;
+- consistency between the documentation and the implementation.
+
+It reuses the evidence of the five existing audits (Foundation, Portfolio, Search Instruments, Submit Order, Cancel Order). It does not repeat the per-feature reviews or earlier mutation campaigns without a concrete justification.
+
+Its report follows the skill: it is approved before its findings are recorded in `docs/audits/`, and any correction is proposed and approved separately before the final verification.
+
+### 6.2 Criteria
+
+- **Tests:** `npm run verify` green: typecheck, lint, format, every test and the build. At least the 1438 tests of the Phase 2 close, plus the H1 tests.
+- **Dependencies:**
+  - `npm audit --omit=dev` reports 0 vulnerabilities;
+  - the development advisories are re-evaluated, and the decision is recorded.
+- **Clean clone of the delivery candidate commit:**
+  - the local repository is cloned, not GitHub, so that the unpublished commits are included, into a temporary directory;
+  - the candidate hash is checked out;
+  - `docker compose -p <disposable> up --build` runs on alternative ports;
+  - the four endpoints answer;
+  - the user runs the full Collection Runner, the only full manual run of Phase 3;
+  - then `down -v --rmi local`.
+- **Image:**
+  - it runs as `node`;
+  - source maps are enabled;
+  - there are no development dependencies beyond the accepted type declarations.
+- **Neon:** the result of 3.3, as recorded there.
+- **Documentation:**
+  - no item left as "Phase 3" without a status;
+  - every audit finding has its final status;
+  - links are valid.
+- **Secrets:** no credential or Neon host in the tree or in the Git history, and `.env.neon` untracked.
+- **README:** records only results actually verified, with their date.
+## 7. Delivery (3.5)
+
+- [ ] README final: running with Compose, locally and without Node; tests; endpoints; Postman; decisions; known limitations; the Neon status; the verified environment.
+- [ ] Audits, architecture.md sections 14 and 16, and the ADRs with their final statuses.
+- [ ] CLAUDE.md with Phase 3 completed, in a separate commit, with its diff shown first.
+- [ ] `git status` clean, Conventional Commits, `git diff --check` clean.
+- [ ] Neon migrated and documented, or documented as not migrated.
+- [ ] The push of `main` to `origin`, only with explicit authorization. No version tag.
+- [ ] The repository on GitHub accessible to the evaluators.
+
+## 8. Out of scope
+
+- Authentication and authorization (D46).
+- New endpoints, including a health endpoint (OPS-03), and new features.
+- New dependencies, migrations or indexes.
+- Role separation in PostgreSQL or Neon (SEC-02).
+- Refactorings with no hardening value (Q-01).
+
+## 9. Verification record
+
+Filled in per unit and step, with its evidence.
+
+## 10. Deviations approved during implementation
+
+None.
