@@ -29,4 +29,21 @@ describe('parseRequest', () => {
   it('rejects input that is not an object', () => {
     expect(() => parseRequest(schema, 'not an object')).toThrow(RequestValidationError);
   });
+
+  it('VAL-02: formats each path with the given formatter, and keeps only path and message', () => {
+    const seen: (readonly PropertyKey[])[] = [];
+    try {
+      parseRequest(schema, { name: '', nested: { count: -1 } }, (path) => {
+        seen.push(path);
+        return path.length === 0 ? 'root' : `field-${String(path.at(-1))}`;
+      });
+      expect.unreachable('parseRequest should have thrown');
+    } catch (error) {
+      expect(error).toBeInstanceOf(RequestValidationError);
+      const { errors } = error as RequestValidationError;
+      expect(errors.map((e) => e.path)).toEqual(['field-name', 'field-count']);
+      expect(errors.every((e) => Object.keys(e).sort().join() === 'message,path')).toBe(true);
+    }
+    expect(seen).toEqual([['name'], ['nested', 'count']]);
+  });
 });
