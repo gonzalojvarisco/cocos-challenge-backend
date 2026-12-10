@@ -418,6 +418,98 @@ Filled in per unit and step, with its evidence.
 - Postman and the earlier mutations were not run again.
 - **Commit:** recorded in H3.
 
+### 3.2b — Persistent local stack update (2026-12-10)
+
+Section 4, run on the `cocos-challenge-backend` Compose project at `b2e7c10`, with the trial migration of step 6 made mandatory. No credential, personal path or individual financial value is recorded here.
+
+**Inspection before the update (read-only):**
+- **Resources:**
+  - `db-1` on `postgres:18`, image `64c8b0d3…`, the same image ID as `postgres:18.7-trixie`, with the volume `cocos-challenge-backend_postgres-data`;
+  - `api-1` and `migrate-1` on the images built on 2026-12-09 (`12cd7db3…`, `e3cb9f09…`);
+  - the network `cocos-challenge-backend_default`.
+- **Server:** PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5).
+- **`scripts/db/inspect-existing-database.sql`,** in its read-only transaction:
+  - migrations `0000` to `0002` APPLIED and `0003` to `0005` PENDING;
+  - columns, constraints and indexes OK, or PENDING for `0003` to `0005`;
+  - no interfering object, and the 4 sequences OK;
+  - **preconditions of `0003` to `0005`:** the 19 data checks found 0 violations, `NaN` prices included;
+  - row counts: users 4, instruments 66, orders 11, marketdata 126.
+- **A read-only fingerprint, which prints no rows:**
+  - per table: the count, the maximum id and an md5 of the ordered content;
+  - the migration history, the sequence values, the insert, update and delete counters, and the other client sessions.
+
+  The sequences equalled the maximum ids, no update or delete was recorded, and no other client was connected.
+
+**Backup:**
+- **How:** `pg_dump` 18.7 in custom format (`-Fc`), run inside the `db` container over its local socket, with no credential on any command line.
+- **Where:** a dedicated folder outside the repository, whose access list grants only the user, `SYSTEM` and the administrators.
+- **File:** 17,413 bytes, SHA-256 `fc28987d03f0c1526b6ceab7a0f86902d997df99028d64777b6267497b9e0ab5`, stored beside it; `sha256sum -c` reports OK.
+- **Readable:** `pg_restore --list` reads its 45 table-of-contents entries.
+- **No writes during the dump:** the fingerprint was identical before and after it.
+
+**Restore rehearsal:**
+- **Setup:** a disposable `postgres:18.7-trixie` container with no network, the backup mounted read-only.
+- **Restore:** `pg_restore --exit-on-error --single-transaction` exited with code 0.
+- **Comparison:** the full inspection output (all 10 sections) and the fingerprint (counts, maximum ids, content hashes, history and sequences) were identical to the source.
+- **Cleanup:** the container and its anonymous volume were removed.
+
+**Update, by checkpoint:**
+1. **Preconditions:** HEAD `b2e7c10`, a clean tree, and the backup checksum OK.
+2. **Previous images kept:** tagged `cocos-challenge-backend-api:pre-hardening` and `cocos-challenge-backend-migrate:pre-hardening`.
+3. **PC1:** `docker compose stop api` exited with code 0, the container exited with code 0, and no client session was left.
+4. **PC2:** the fingerprint was identical to the backup's. It was checked again, with the same result, immediately before `db` was recreated.
+5. **PC3:** `docker compose build migrate api` exited with code 0. The new images, API `453247f9…` and migrator `71b3007f…`, are built on `node:24.23.0-alpine3.25@sha256:c20202e3…`.
+6. **Trial migration on a copy of the data:**
+   - the backup was restored into a disposable `postgres:18.7-trixie` on its own internal network, and the copy was identical to the persistent database;
+   - the new migrator, run with `node --enable-source-maps dist/migrate.js`, ended with container exit code 0;
+   - `0003` to `0005` were APPLIED, and every constraint and index was "OK (migrated)": `orders_price_check` is `price > 0 AND price <> 'NaN'`, and `orders_userid_id_key` and the `order_submissions` constraints are present;
+   - the counts, maximum ids, content hashes and sequences of the four tables were unchanged, so no new identity was generated;
+   - only the history changed, from 3 to 6 entries, and `order_submissions` was empty;
+   - its containers, anonymous volume, network and one-time credentials were removed.
+7. **PC4:** `docker compose up -d --no-deps --no-build db` recreated `db-1` on `postgres:18.7-trixie` (image `64c8b0d3…`), on the same volume.
+   - It was healthy, on PostgreSQL 18.7.
+   - Its log reports "Database directory appears to contain a database; Skipping initialization": the seed did not run again.
+   - The full fingerprint, write counters included, was identical to the backup's.
+8. **PC5:** `docker compose up --no-deps --no-build migrate`.
+   - The container exit code, read with `docker inspect` rather than inferred from Compose, was 0. The container ran image `71b3007f…`, user `node`, and logged `migrations applied`.
+   - The full inspection reported no PENDING, MISSING or REVIEW line, and was identical to the trial's.
+   - Content and sequences were identical to the backup's; only the history changed, from 3 to 6 entries.
+9. **PC6:** `docker compose up -d --no-deps --no-build api` was run only after PC5.
+   - The API logged `server listening`. Its PID 1 is `node --enable-source-maps dist/main.js`, user `node`, Node.js v24.23.0 on Alpine 3.25.0, image `453247f9…`, published on `127.0.0.1:3000`.
+
+**Final state of the database:**
+- PostgreSQL 18.7 on `postgres:18.7-trixie`, the volume preserved, and migrations `0000` to `0005` applied.
+- **Row counts:** users 4, instruments 66, orders 11, marketdata 126, order_submissions 0.
+- The original content, the maximum ids and the sequences are unchanged.
+
+**API (H1 behavior), with requests that write nothing:**
+- a search and an existing portfolio answer `200`;
+- an unknown user and an unknown route answer `404`;
+- an order without `Idempotency-Key`, an invalid `orderId` and malformed JSON answer `400`;
+- a request conditional on an entity tag answers `200`.
+
+Every response carries `Cache-Control: no-store` and no `ETag`; only status lines and headers were printed. The 9 access lines hold route patterns only, and no error was logged. A fingerprint taken after these requests was identical to the one taken after the migration. No financial test write was made.
+
+**Source maps:**
+- **Checked here:** the flag in the running command, and 73 `.js` files with 73 `.js.map` files in the image.
+- **Not reproduced here:** no controlled error was raised on the persistent API, because that would have meant stopping its database. The experimental reproduction is the one recorded in H2, on the same commit and the same build layers.
+
+**Operational incident, with no data change:**
+- **What happened:** the first trial run used `docker run` on the migrator image with no command. That image's default `CMD` starts the API, `node --enable-source-maps dist/main.js`; the migrator command is set by Compose (`command`) only. The container therefore started the API, logged `server listening`, and did not finish within the 180 s wait.
+- **Inspection:** no client session on the trial database, and no migration applied.
+- **Recovery:** the container was removed, the trial copy was confirmed unchanged (history at 3 entries), and the trial was repeated with the explicit command. The persistent database was not involved.
+
+**Lesson for 3.3:** a migrator container run on its own, outside Compose, must be given the command `node --enable-source-maps dist/migrate.js` explicitly. Never assume that the image's default `CMD` runs the migrator.
+
+**Docker resources after the update:**
+- `db-1` runs on `postgres:18.7-trixie`, the same image as before;
+- the `:latest` images of the API and the migrator are the new ones, and the previous ones are kept under `:pre-hardening`;
+- volumes, networks and the other containers are unchanged;
+- every disposable resource of the rehearsals was removed.
+
+**Kept until the end of the project:** the backup, its checksum and the `:pre-hardening` tags.
+- **Commit:** this record only. `npm run verify` and Postman were not run again: no code changed.
+
 ## 10. Deviations approved during implementation
 
 None.
