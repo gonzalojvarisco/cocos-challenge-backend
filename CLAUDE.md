@@ -13,13 +13,10 @@ This file evolves with the project. Update it as each step is approved.
 **Current status:**
 - Phase 1: completed (steps 1.1 to 1.4).
 - Phase 2: completed. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Submit Order: implemented, verified and closed (`docs/specs/submit-order/implementation.md`; `docs/audits/submit-order-review.md`: SO-01 to SO-03 resolved, SO-04 deferred to Phase 3 within PF-02). Cancel Order: implemented, verified and closed (`docs/specs/cancel-order/plan.md`, section 12; `docs/audits/cancel-order-review.md`: no findings above Informational, CN-01 accepted and documented in the spec; VAL-01 resolved).
-- Next: Phase 3 — Hardening & Delivery, which needs approval to start.
+- Phase 3 — Hardening & Delivery: in progress. Step 3.1 (Assessment & Planning) completed; plan approved in `docs/specs/hardening/plan.md`.
+- Next: step 3.2, unit H1 (HTTP responses), which needs approval to start.
 
-Pending:
-- Deferred findings of the Foundation review (`docs/audits/foundation-review.md`), each in the step it names.
-- Deferred findings of the Portfolio review (`docs/audits/portfolio-review.md`): the `marketdata.close` part of PF-01 and PF-02, both in Phase 3. PF-02 also covers the order submission responses (SO-04) and the order cancellation responses.
-- Phase 3 tasks in `docs/architecture.md`, section 14: development dependency advisories, type declarations in the production image, pinning the Docker base images, the wording of ADR 0006 on index use, instrument search under pool exhaustion (`500`, not `503`), `statement_timeout`.
-- Neon migration in Phase 3 (ADR 0003, "Pre-initialized databases"; Q6).
+Pending: everything open is tracked in `docs/specs/hardening/plan.md`, section 2, with its decision and step. Neon questions Q6, A7, N2, N3 and the Neon backup strategy await confirmation (plan, section 5.1). Updating the persistent local stack, connecting to Neon, creating a Neon branch, migrating persistent data and the push each need their own authorization (plan, section 1).
 
 ## Documents
 
@@ -57,7 +54,7 @@ Business rules, formulas and their rationale live in `docs/assumptions.md`. In s
 
 **Postman collection:** a feature that adds or changes endpoints updates `postman/` before it closes: its own folder, with tests of status, response structure and Problem Details. Avoid hardcoded financial values that depend on database state. Run the collection against the local API before the closing commit and record how it was verified in the README.
 
-**Phase 3, Hardening & Delivery.**
+**Phase 3, Hardening & Delivery** (`docs/specs/hardening/plan.md`): 3.1 Assessment & Planning → 3.2 Hardening: H1 → H2 → 3.2b persistent local stack update → H3 → 3.3 Database & Neon → 3.4 Final Verification, starting with `/engineering-review full` → 3.5 Delivery.
 
 **Engineering review** (`.claude/skills/engineering-review/SKILL.md`, manual invocation only): run `/engineering-review <feature>` in the Verify step of each feature, and `/engineering-review full` in Phase 3. The review is read-only; once its report is approved, its findings are recorded in `docs/audits/`.
 
@@ -101,7 +98,7 @@ Pragmatic hexagonal architecture, combining functional programming with selectiv
 - Dependency injection is manual, wired in a single composition root. Do not add a DI container.
 - Apply SOLID where it adds value; do not force patterns.
 - **Financial writes** (order submission, cancellation) go only through `TransactionRunner.runForUser`. It locks the user first, and every read, validation and write shares that transaction (ADR 0005). `TransactionRunner` is an application port; its Drizzle implementation lives in infrastructure.
-- **Transaction lifecycle:** every application transaction (order submission, order cancellation and portfolio reads) runs through `TransactionLifecycle` (`src/infrastructure/persistence/transaction-lifecycle.ts`), which issues `BEGIN`, `COMMIT` and `ROLLBACK` itself and decides whether a connection is reused or discarded. Never use Drizzle's `db.transaction()`. Within those transactions, `503` is answered only when no connection was obtained or, for financial writes, for `55P03`/`40P01` after a confirmed rollback; a commit-phase failure is always `500` (ADR 0005 §6, D45). This classification does not cover instrument search: it runs one statement outside any transaction on the general client, and still answers `500` when the pool is exhausted (Phase 3).
+- **Transaction lifecycle:** every application transaction (order submission, order cancellation and portfolio reads) runs through `TransactionLifecycle` (`src/infrastructure/persistence/transaction-lifecycle.ts`), which issues `BEGIN`, `COMMIT` and `ROLLBACK` itself and decides whether a connection is reused or discarded. Never use Drizzle's `db.transaction()`. Within those transactions, `503` is answered only when no connection was obtained or, for financial writes, for `55P03`/`40P01` after a confirmed rollback; a commit-phase failure is always `500` (ADR 0005 §6, D45). This classification does not cover instrument search: it runs one statement outside any transaction on the general client, and still answers `500` when the pool is exhausted (an accepted limitation, hardening plan section 2).
 - **Portfolio reads** run all their queries in one `REPEATABLE READ READ ONLY` transaction, through `ReadTransactionRunner.runReadOnly`. Its repositories exist only inside that transaction; none is bound to the general client (ADR 0005, portfolio plan T1).
 - **Instrument search** is one statement on the general client, through the `InstrumentSearch` port, with the explicit collation `pg_c_utf8` (D40). The use case excludes the cash instrument with `isCashInstrument`.
 - **Account state** is always derived from `orders` in the domain. No materialized balances, positions or reservations (ADR 0004).
