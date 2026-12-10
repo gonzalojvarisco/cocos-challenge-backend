@@ -37,16 +37,16 @@ npm run dev                  # watch mode
 
 ## Run the scripts without Node on the host
 
-Any npm script can run in a `node:24-alpine` container. A named volume keeps `node_modules` out of the working tree. The Docker socket and `TESTCONTAINERS_HOST_OVERRIDE` let the database tests start PostgreSQL from inside the container (Docker Desktop):
+Any npm script can run in a `node:24.23.0-alpine3.25` container. A named volume keeps `node_modules` out of the working tree. The Docker socket and `TESTCONTAINERS_HOST_OVERRIDE` let the database tests start PostgreSQL from inside the container (Docker Desktop):
 
 ```sh
-docker run --rm -v "$PWD:/app" -v cocos-node-modules:/app/node_modules -w /app node:24-alpine npm ci
+docker run --rm -v "$PWD:/app" -v cocos-node-modules:/app/node_modules -w /app node:24.23.0-alpine3.25 npm ci
 docker run --rm -v "$PWD:/app" -v cocos-node-modules:/app/node_modules -w /app \
   -v /var/run/docker.sock:/var/run/docker.sock -e TESTCONTAINERS_HOST_OVERRIDE=host.docker.internal \
-  node:24-alpine npm run verify
+  node:24.23.0-alpine3.25 npm run verify
 ```
 
-The first database test run pulls the `postgres:18` image, with no progress output.
+The first database test run pulls the `postgres:18.7-trixie` image, with no progress output.
 
 ## Verified environment
 
@@ -61,7 +61,7 @@ Step 1.4 was verified on 2026-12-07 with:
 
 The move to PostgreSQL 18 was verified on 2026-12-08 with PostgreSQL **18.7** (`postgres:18`, `18.7-1.pgdg13+5`), the same minor version as the provided Neon database. Node.js, npm, Alpine and Docker were the versions above.
 
-The `node:24-alpine` and `postgres:18` tags follow the latest minor release of each major version. The npm packages are pinned exactly in `package-lock.json`.
+The Docker base images are pinned to exact version tags: `node:24.23.0-alpine3.25` (Node.js 24.23.0 on Alpine 3.25) and `postgres:18.7-trixie` (PostgreSQL 18.7 on Debian 13), the versions listed above. A tag is not immutable: an upstream rebuild of the same versions can change its content. The npm packages are pinned exactly in `package-lock.json`.
 
 ## API
 

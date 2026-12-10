@@ -3,7 +3,8 @@ import type { TestProject } from 'vitest/node';
 import { initializeDatabase } from './database.js';
 import './provided-context.js';
 
-const POSTGRES_IMAGE = 'postgres:18';
+/** The same exact tag as docker-compose.yml (hardening plan, unit H2). */
+const POSTGRES_IMAGE = 'postgres:18.7-trixie';
 
 /**
  * Starts one PostgreSQL 18 container per test project run, initializes it with

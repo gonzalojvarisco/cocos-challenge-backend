@@ -1,6 +1,7 @@
 services:
   db:
-    image: postgres:18
+    # Same exact tag as test/support/postgres-global-setup.ts (hardening plan, unit H2).
+    image: postgres:18.7-trixie
     environment:
       POSTGRES_USER: cocos
       POSTGRES_PASSWORD: cocos
@@ -23,7 +24,7 @@ services:
 
   migrate:
     build: .
-    command: ['node', 'dist/migrate.js']
+    command: ['node', '--enable-source-maps', 'dist/migrate.js']
     environment:
       DATABASE_URL: postgres://cocos:cocos@db:5432/cocos
       LOG_LEVEL: info

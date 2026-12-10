@@ -212,13 +212,13 @@ ADR 0008 (Accepted). In short:
 
 ## 11. Docker
 
-- **`Dockerfile`:** multi-stage, based on `node:24-alpine`.
+- **`Dockerfile`:** multi-stage, based on `node:24.23.0-alpine3.25`, an exact version tag.
   - The build stage installs dependencies with `npm ci` and compiles with `tsc`.
-  - The runtime stage installs production dependencies only (`npm ci --omit=dev`) and runs as the non-root `node` user with `node dist/main.js`.
+  - The runtime stage installs production dependencies only (`npm ci --omit=dev`) and runs as the non-root `node` user with `node --enable-source-maps dist/main.js`, so stack traces point to the TypeScript sources (OPS-02).
   - `pg` is pure JavaScript, so Alpine raises no native build issues.
 - **`docker-compose.yml`:**
-  - `db`: `postgres:18`, with `database/database.sql` mounted read-only in `/docker-entrypoint-initdb.d`, a `pg_isready` healthcheck and the named volume `postgres-data` mounted at `/var/lib/postgresql` (PostgreSQL 18 images keep data in `/var/lib/postgresql/18/docker`).
-  - `migrate`: a one-off service that runs the programmatic Drizzle migrator. It depends on `db` being healthy.
+  - `db`: `postgres:18.7-trixie`, the same exact tag as Testcontainers, with `database/database.sql` mounted read-only in `/docker-entrypoint-initdb.d`, a `pg_isready` healthcheck and the named volume `postgres-data` mounted at `/var/lib/postgresql` (PostgreSQL 18 images keep data in `/var/lib/postgresql/18/docker`).
+  - `migrate`: a one-off service that runs the programmatic Drizzle migrator, with source maps enabled. It depends on `db` being healthy.
   - `api`: depends on `migrate` completing successfully.
 - **Migrations:** they never run on application startup. Running them separately avoids concurrent migrations when several instances start.
 
@@ -226,8 +226,8 @@ ADR 0008 (Accepted). In short:
 
 | Environment | Purpose | Database | Initialization |
 |---|---|---|---|
-| Docker Compose | Local development | Empty `postgres:18` container with the named volume `postgres-data` | `database.sql`, then migrations |
-| Testcontainers | Automated tests: isolated and reproducible | Empty `postgres:18` container per test run | `database.sql`, then migrations; tests truncate the data and create their own |
+| Docker Compose | Local development | Empty `postgres:18.7-trixie` container with the named volume `postgres-data` | `database.sql`, then migrations |
+| Testcontainers | Automated tests: isolated and reproducible | Empty `postgres:18.7-trixie` container per test run | `database.sql`, then migrations; tests truncate the data and create their own |
 | Neon | Final validation and delivery | Provided by the challenge, already initialized with `database.sql` (A7) | Migrations only, never `database.sql`; deferred to Phase 3 |
 
 - **Neon** is never used by automated tests. Its connection string (`NEON_DATABASE_URL`) lives only in `.env.neon` at the project root, which Git and the Docker build context ignore. Nothing loads it automatically: it is passed explicitly with `--env-file`. It is separate from the local `.env`.

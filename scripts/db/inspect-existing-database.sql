@@ -9,7 +9,7 @@
 -- the host command line.
 --
 --   docker run --rm --env-file .env.neon \
---     -v "$PWD/scripts/db:/scripts:ro" postgres:18 \
+--     -v "$PWD/scripts/db:/scripts:ro" postgres:18.7-trixie \
 --     sh -c 'psql "$NEON_DATABASE_URL" -X -f /scripts/inspect-existing-database.sql'
 --
 -- In Git Bash on Windows, prefix the command with MSYS_NO_PATHCONV=1 and use
