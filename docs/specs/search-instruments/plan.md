@@ -206,7 +206,7 @@ Pagination, accent-insensitive matching and prices (D15, Q16); an index on `inst
 
 ## 12. Risks
 
-- `pg_c_utf8` requires a `UTF8` database and PostgreSQL 17 or later; otherwise the query fails with a `500`. The Neon database meets both; compatibility with it is verified in Phase 3.
+- `pg_c_utf8` requires a `UTF8` database and PostgreSQL 17 or later; otherwise the query fails with a `500`. The Neon database meets both; compatibility with it is verified in Phase 3. **Update (2026-12-10):** verified in step 3.3, through the API against Neon ([neon-inspection.md](../../audits/neon-inspection.md), M4).
 - The limitations of D40: simple case mapping (`ß` and `SS`) and no normalization (NFC and NFD).
 - A sequential scan per request: enough for the current size. With the explicit collation, a plain index on the columns would not serve the query either.
 - A change of the Express default query parser would change section 6 of the spec; the functional tests of AC-SR-14 and AC-SR-20 detect it.

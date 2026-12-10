@@ -23,8 +23,8 @@ Pending items are marked as such and must be approved before they are specified.
 - Creating cash transfers (`CASH_IN`/`CASH_OUT`). Existing ones are read as movements `[D12]`.
 - Pagination and accent-insensitive matching in search `[D15]`.
 
-**Optional (deferred to Phase 3)**
-- A Postman, Insomnia or REST Client collection with usage examples `[C]`.
+**Optional (delivered in Phase 2)**
+- A Postman, Insomnia or REST Client collection with usage examples `[C]`: the Postman collection in `postman/`, described in the README.
 
 ## 2. Glossary
 
