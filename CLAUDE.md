@@ -13,10 +13,15 @@ This file evolves with the project. Update it as each step is approved.
 **Current status:**
 - Phase 1: completed (steps 1.1 to 1.4).
 - Phase 2: completed. Portfolio: implemented and verified (`docs/audits/portfolio-review.md`). Search Instruments: implemented and verified (`docs/audits/search-instruments-review.md`; SR-01 and SR-02 resolved, no deferred findings). Submit Order: implemented, verified and closed (`docs/specs/submit-order/implementation.md`; `docs/audits/submit-order-review.md`: SO-01 to SO-03 resolved, SO-04 deferred to Phase 3 within PF-02). Cancel Order: implemented, verified and closed (`docs/specs/cancel-order/plan.md`, section 12; `docs/audits/cancel-order-review.md`: no findings above Informational, CN-01 accepted and documented in the spec; VAL-01 resolved).
-- Phase 3 — Hardening & Delivery: in progress. Step 3.1 (Assessment & Planning) completed; plan approved in `docs/specs/hardening/plan.md`.
-- Next: step 3.2, unit H1 (HTTP responses), which needs approval to start.
+- Phase 3 — Hardening & Delivery: in progress (`docs/specs/hardening/plan.md`). Completed: 3.1 Assessment & Planning; 3.2 Hardening (H1 `4df5c5d` and `62b3226`, H2 `b2e7c10`, H3); 3.2b the persistent local stack update (`2eb9c2a`). Phase 3 is not completed.
+- Next: step 3.3 — Database & Neon, which needs authorization to start.
 
-Pending: everything open is tracked in `docs/specs/hardening/plan.md`, section 2, with its decision and step. Neon questions Q6, A7, N2, N3 and the Neon backup strategy await confirmation (plan, section 5.1). Updating the persistent local stack, connecting to Neon, creating a Neon branch, migrating persistent data and the push each need their own authorization (plan, section 1).
+Pending (`docs/specs/hardening/plan.md`, sections 5 to 7):
+- **3.3:** Q6, A7, N2, N3 and the Neon backup strategy await confirmation.
+- **3.4:** `/engineering-review full`; the final verification, including the manual Postman run (96 tests expected per run, not yet verified) and the re-evaluation of dependencies.
+- **3.5:** the delivery and the push.
+
+Connecting to Neon, creating a Neon branch, migrating persistent data and the push each need their own authorization (plan, section 1). Keep the persistent stack backup, its checksum and the `:pre-hardening` image tags until the end of the project.
 
 ## Documents
 
@@ -116,6 +121,7 @@ Pragmatic hexagonal architecture, combining functional programming with selectiv
   - Testcontainers for tests that need PostgreSQL. The required functional test of order submission runs against a real database.
 - ESLint and Prettier. Docker and Docker Compose for the local environment.
 - Pin every dependency to an exact version, commit `package-lock.json`, and install with `npm ci` in Docker and continuous integration.
+- Docker base images are pinned to exact tags (`node:24.23.0-alpine3.25`, `postgres:18.7-trixie`) in `Dockerfile`, `docker-compose.yml` and `test/support/postgres-global-setup.ts`. Change them together.
 
 ## Commands
 
@@ -162,3 +168,4 @@ Database tests start one PostgreSQL container per Vitest project (`test/support/
 - Order history is read in the order `datetime ASC, id ASC` (`D35`).
 - Never log bodies, financial data or personal data (ADR 0008).
 - The provided Neon database is pre-initialized: never run `database.sql` on it, never use it in tests, and run the read-only inspection script before any migration (ADR 0003).
+- Outside Compose, the default `CMD` of the migrator image starts the API. Run the migrator with `node --enable-source-maps dist/migrate.js` explicitly (hardening plan, section 9, 3.2b).
