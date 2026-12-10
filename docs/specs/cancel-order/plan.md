@@ -302,7 +302,41 @@ After the implementation: **Verify** with `/engineering-review cancel-order`, Po
 
 Filled in during Implement and Verify: the commands run, the mutation results and the evidence.
 
-Not started.
+A mutation counts as **killed** only when Vitest reports assertion failures. A failure caused only by timeouts, hook errors, a broken run or an error thrown outside an assertion is **inconclusive**. A mutation that every test survives is analyzed as a candidate **equivalent**.
+
+### Unit 1 — domain, application and persistence (2026-12-10)
+
+**Tests added:** 66.
+
+| File | Tests |
+|---|---|
+| `test/unit/domain/order/order-cancellation.test.ts` | 4 |
+| `test/unit/application/cancelled-order.test.ts` | 35: invariants, known values, lower and upper bounds of every range, and the JSON representability of the accepted ranges |
+| `test/unit/application/cancel-order.test.ts` | 7 |
+| `test/unit/infrastructure/persistence/order-row-mapping.test.ts` | 6 new (`toStoredOrder`, including an invalid `datetime`) |
+| `test/integration/persistence/order-cancellation-repository.test.ts` | 14, against PostgreSQL 18 |
+
+**Commands:** `npm run verify` passes (typecheck, lint, format, 67 test files with 1337 tests, build); `git diff --check` is clean.
+
+**V4 verified:** the `datetime` that `cancel` returns through `returning` equals the one `findOwned` reads and the one returned at creation (integration test, PERS-03).
+
+**Mutations:** the seven that this unit can express, each applied alone to a disposable copy of the repository, in a `node:24-alpine` container with the repository mounted read-only and PostgreSQL 18 through Testcontainers. The control run passes (86 tests).
+
+| # | Mutation | Verdict | Detected by |
+|---|---|---|---|
+| M-CN-01 | `findOwned` without the `userId` condition | Killed | `order-cancellation-repository`: another user's order is not found |
+| M-CN-02 | The `UPDATE` without `status = 'NEW'` | Killed | `order-cancellation-repository`: `FILLED`, `REJECTED` and `CANCELLED` orders stay unchanged (3 tests) |
+| M-CN-03 | The `UPDATE` without the `userId` condition | Killed | `order-cancellation-repository`: another user's `NEW` order stays unchanged |
+| M-CN-04 | The two `409` codes swapped | Killed | `cancel-order`: the code and message of each status (3 tests) |
+| M-CN-07 | The `UPDATE` also sets `datetime` | Killed | `order-cancellation-repository`: only the status changes; the creation `datetime` is kept (4 tests) |
+| M-CN-08 | The comparison with the read removed from `assertValidCancelledOrder` | Killed | `cancelled-order`: each differing attribute is refused (7 tests); `cancel-order`: the check rolls back |
+| M-CN-09 | An `UPDATE` that matches no row is not treated as a failure | Killed | `cancel-order`: the update that matches no row rolls back |
+
+In the first run, M-CN-09 failed its test only through the test's helper, which threw a plain `Error` when the promise resolved: inconclusive by the rule above. The helper now asserts the rejection with `expect`. M-CN-08 and M-CN-09 were run again: both killed by assertions. That is a change to a test, not a new mutation.
+
+**Review of Unit 1:** `toStoredOrder` also refuses an invalid `datetime` with `InvalidStoredDataError`, while reading, so invalid stored data is refused before any write whatever the order's status (P2). `assertValidCancelledOrder` keeps its own date check as a defense. A unit-specific mutation, M-U1-DT (the check removed), is killed by assertions by the new unit test.
+
+M-CN-05 and M-CN-06 belong to Unit 2 (HTTP).
 
 ## 13. Deviations approved during Implement
 

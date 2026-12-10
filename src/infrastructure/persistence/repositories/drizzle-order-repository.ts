@@ -1,8 +1,16 @@
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
+import type {
+  OrderCancellationRepository,
+  StoredOrder,
+} from '../../../application/ports/order-cancellation-repository.js';
 import type { OrderRepository } from '../../../application/ports/order-repository.js';
 import type { NewOrder, OrderWriter } from '../../../application/ports/order-writer.js';
 import type { AccountOrder } from '../../../domain/account/account-state.js';
-import { parseOrderSide, parseOrderStatus } from '../../../domain/order/order-attributes.js';
+import {
+  parseOrderSide,
+  parseOrderStatus,
+  parseOrderType,
+} from '../../../domain/order/order-attributes.js';
 import { Money } from '../../../domain/shared/money.js';
 import { orders } from '../schema.js';
 import { toIntegerColumn, toNumericText } from './column-values.js';
@@ -16,6 +24,27 @@ export interface OrderRow {
   readonly size: number;
   readonly price: string;
 }
+
+/** A whole order row: every column of `orders`. */
+export interface StoredOrderRow extends OrderRow {
+  readonly id: number;
+  readonly userId: number;
+  readonly type: string;
+  readonly datetime: Date;
+}
+
+/** The columns of a `StoredOrderRow`, for `select` and `returning` alike. */
+const STORED_ORDER_COLUMNS = {
+  id: orders.id,
+  userId: orders.userId,
+  instrumentId: orders.instrumentId,
+  side: orders.side,
+  type: orders.type,
+  status: orders.status,
+  size: orders.size,
+  price: orders.price,
+  datetime: orders.datetime,
+};
 
 /**
  * A stored value that breaks a precondition of the domain. The ADR 0006
@@ -31,8 +60,13 @@ export class InvalidStoredDataError extends Error {
   }
 }
 
-/** Reads the order history and creates orders, always through the transaction's binding. */
-export class DrizzleOrderRepository implements OrderRepository, OrderWriter {
+/**
+ * Reads the order history, creates orders and cancels them, always through the
+ * transaction's binding.
+ */
+export class DrizzleOrderRepository
+  implements OrderRepository, OrderWriter, OrderCancellationRepository
+{
   constructor(private readonly binding: TransactionBinding) {}
 
   /** `datetime` orders the rows but is never selected (audit PERS-03). */
@@ -77,6 +111,59 @@ export class DrizzleOrderRepository implements OrderRepository, OrderWriter {
     }
     return row;
   }
+
+  /**
+   * Filtered by id **and** user: an order of another user is not found (D46).
+   * No row lock of its own: every write to the user's orders runs under the
+   * user's lock (ADR 0005; cancel-order plan, P4).
+   */
+  async findOwned(userId: number, orderId: number): Promise<StoredOrder | null> {
+    const [row] = await this.binding
+      .transaction()
+      .select(STORED_ORDER_COLUMNS)
+      .from(orders)
+      .where(and(eq(orders.id, orderId), eq(orders.userId, userId)));
+    return row === undefined ? null : toStoredOrder(row);
+  }
+
+  /**
+   * The conditional update of P4: only the status is written, and only on a
+   * `NEW` order of this user. `datetime` comes back through `returning`, the
+   * same mapping a `select` uses (PERS-03).
+   */
+  async cancel(userId: number, orderId: number): Promise<StoredOrder | null> {
+    const [row] = await this.binding
+      .transaction()
+      .update(orders)
+      .set({ status: 'CANCELLED' })
+      .where(and(eq(orders.id, orderId), eq(orders.userId, userId), eq(orders.status, 'NEW')))
+      .returning(STORED_ORDER_COLUMNS);
+    return row === undefined ? null : toStoredOrder(row);
+  }
+}
+
+/**
+ * Maps a whole row with the checks of `toAccountOrder`, plus a recognized
+ * type and a valid `datetime`: a timestamp outside the range of a JavaScript
+ * date is mapped to an invalid date, and refused here. The result check
+ * (cancel-order plan, P5) checks the date again, as a defense.
+ */
+export function toStoredOrder(row: StoredOrderRow): StoredOrder {
+  const { side, status, size, price } = toAccountOrder(row);
+  if (!(row.datetime instanceof Date) || Number.isNaN(row.datetime.getTime())) {
+    throw new InvalidStoredDataError('stored order datetime is not a valid date');
+  }
+  return {
+    id: row.id,
+    userId: row.userId,
+    instrumentId: row.instrumentId,
+    side,
+    type: parseOrderType(row.type),
+    status,
+    size,
+    price,
+    datetime: row.datetime,
+  };
 }
 
 /**

@@ -3,7 +3,9 @@ import { DomainError } from '../../../../src/domain/shared/domain-error.js';
 import {
   InvalidStoredDataError,
   toAccountOrder,
+  toStoredOrder,
   type OrderRow,
+  type StoredOrderRow,
 } from '../../../../src/infrastructure/persistence/repositories/drizzle-order-repository.js';
 
 /*
@@ -85,5 +87,60 @@ describe('toAccountOrder', () => {
     const row = Object.freeze({ ...VALID });
     toAccountOrder(row);
     expect(row).toEqual(VALID);
+  });
+});
+
+describe('toStoredOrder (cancel-order plan, P2)', () => {
+  const ROW: StoredOrderRow = {
+    ...VALID,
+    id: 12,
+    userId: 3,
+    type: 'LIMIT',
+    status: 'NEW',
+    datetime: new Date('2026-12-09T15:04:05.123Z'),
+  };
+
+  it('maps every column exactly', () => {
+    const order = toStoredOrder(ROW);
+    expect(order).toMatchObject({
+      id: 12,
+      userId: 3,
+      instrumentId: 7,
+      side: 'BUY',
+      type: 'LIMIT',
+      status: 'NEW',
+      size: 5n,
+      datetime: ROW.datetime,
+    });
+    expect(order.price.cents).toBe(10025n);
+  });
+
+  it.each([
+    ['a cash movement', { side: 'CASH_IN', type: 'MARKET', price: '1.00' }],
+    ['the largest INT size and NUMERIC(10, 2) price', { size: 2147483647, price: '99999999.99' }],
+  ])('keeps a valid historical row: %s', (_label, change) => {
+    expect(() => toStoredOrder({ ...ROW, ...change })).not.toThrow();
+  });
+
+  it('applies the checks of toAccountOrder', () => {
+    expect(() => toStoredOrder({ ...ROW, size: 0 })).toThrow(
+      new InvalidStoredDataError('stored order size is not a positive integer'),
+    );
+    expect(() => toStoredOrder({ ...ROW, price: '0.00' })).toThrow(
+      new InvalidStoredDataError('stored order price is not positive'),
+    );
+    expect(() => toStoredOrder({ ...ROW, side: 'SHORT' })).toThrow(DomainError);
+  });
+
+  it('rejects an invalid datetime, such as a timestamp outside the range of a JavaScript date', () => {
+    expect(() => toStoredOrder({ ...ROW, datetime: new Date(Number.NaN) })).toThrow(
+      new InvalidStoredDataError('stored order datetime is not a valid date'),
+    );
+  });
+
+  it('rejects an unknown type without echoing it', () => {
+    expect(() => toStoredOrder({ ...ROW, type: 'X987654' })).toThrow(
+      new DomainError('unknown order type'),
+    );
   });
 });

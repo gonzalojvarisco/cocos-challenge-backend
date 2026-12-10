@@ -182,6 +182,8 @@ describe('atomicity: a failure inside the transaction persists nothing (CS-10, A
             await repositories.orders.insert(order);
             throw injected();
           },
+          findOwned: (userId, orderId) => repositories.orders.findOwned(userId, orderId),
+          cancel: (userId, orderId) => repositories.orders.cancel(userId, orderId),
         },
       }),
     ],

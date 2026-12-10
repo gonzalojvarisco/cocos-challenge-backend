@@ -180,6 +180,9 @@ function harness(setup: Setup = {}): Harness {
         pendingOrders.push({ ...order, id });
         return Promise.resolve(setup.inserted ?? { id, datetime: new Date(order.datetime) });
       },
+      // Cancellation only: a submission never calls them.
+      findOwned: () => Promise.reject(new Error('orders.findOwned is not used by SubmitOrder')),
+      cancel: () => Promise.reject(new Error('orders.cancel is not used by SubmitOrder')),
     },
   };
 
