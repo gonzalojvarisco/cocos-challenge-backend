@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "d0ded267-02d1-411a-92ee-7044c0b79bd8",
     "name": "Cocos Challenge",
-    "description": "Manual checks for the Cocos Challenge API. One folder per implemented feature; add a folder when a feature is completed. Use it with the `Local` environment (postman/Local.postman_environment.json).\n\nThe tests check status codes, response structure and Problem Details (RFC 9457). They never assert financial values, which depend on the data in the database. The automated tests are in `test/`.",
+    "description": "Manual checks for the Cocos Challenge API. One folder per implemented feature; add a folder when a feature is completed. Use it with the `Local` environment (postman/Local.postman_environment.json).\n\nThe tests check status codes, response structure and Problem Details (RFC 9457). They never assert financial values that depend on the data in the database: balances, market prices or statuses that depend on them. The automated tests are in `test/`.\n\nThe Submit Order folder changes data: each run stores orders for `existingUserId`. Use it against a local database only.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -423,6 +423,655 @@
             "description": "400 `validation-failed`: a repeated `query` arrives as a list and must be a single text value. The error names the parameter and never echoes the input."
           },
           "response": []
+        }
+      ]
+    },
+    {
+      "name": "Submit Order",
+      "description": "`POST /users/{userId}/orders`. Contract and rules: docs/specs/submit-order/spec.md, sections 3 to 5.\n\n**These requests change data.** Every `201` stores an order for `existingUserId` and changes that user's portfolio. Run the folder against a local database only.\n\n**Idempotency.** The folder's pre-request script gives every request a new `Idempotency-Key` (`orderKey`), so each send is a new order and the folder can run again without conflicts. Only the replay and the conflict reuse a key: `marketBuyKey`, the key of \"MARKET BUY by quantity\", which must run first.\n\n**Tests.** The folder's test script checks every `201` against the order contract: the fields, the request echoed, a status compatible with the type, the quantity given or computed from the amount, and the limit price. Statuses are checked as compatible, never as fixed: an order may be `REJECTED`, depending on the user's balances.",
+      "item": [
+        {
+          "name": "MARKET BUY by quantity",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "// Kept for the replay and the conflict below.",
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set('marketBuyKey', pm.collectionVariables.get('orderKey'));",
+                  "  pm.collectionVariables.set('marketBuyResponse', pm.response.text());",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{orderKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{tradableInstrumentId}},\n  \"side\": \"BUY\",\n  \"type\": \"MARKET\",\n  \"quantity\": 1\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "201 with a `MARKET` order at the instrument's latest close: `FILLED` if the available cash covers it, otherwise `REJECTED`. Its key and response are kept for the replay and the conflict."
+          },
+          "response": []
+        },
+        {
+          "name": "Replay: same key, same body",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const original = pm.collectionVariables.get('marketBuyResponse');",
+                  "",
+                  "pm.test('the original order was sent first', () => {",
+                  "  pm.expect(original, \"send 'MARKET BUY by quantity' first\").to.be.a('string');",
+                  "});",
+                  "",
+                  "pm.test('status is 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "pm.test('the replay returns the original order, unchanged', () => {",
+                  "  pm.expect(pm.response.json()).to.eql(JSON.parse(original));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{marketBuyKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{tradableInstrumentId}},\n  \"side\": \"BUY\",\n  \"type\": \"MARKET\",\n  \"quantity\": 1\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "The key and body of \"MARKET BUY by quantity\": `201` with the original order (same `id`, status, price and `datetime`), not evaluated again. No new order is stored."
+          },
+          "response": []
+        },
+        {
+          "name": "Same key, different content",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 409 idempotency-key-reused', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('idempotency-key-reused');",
+                  "  pm.expect(body.detail).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{marketBuyKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{tradableInstrumentId}},\n  \"side\": \"BUY\",\n  \"type\": \"MARKET\",\n  \"quantity\": 2\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "The key of \"MARKET BUY by quantity\" with another quantity: `409 idempotency-key-reused`. Nothing is stored, and the key stays bound to the original order."
+          },
+          "response": []
+        },
+        {
+          "name": "MARKET SELL by quantity",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{orderKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{tradableInstrumentId}},\n  \"side\": \"SELL\",\n  \"type\": \"MARKET\",\n  \"quantity\": 1\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "201 with a `MARKET` `SELL` at the latest close: `FILLED` if the user's available shares cover it, otherwise `REJECTED`."
+          },
+          "response": []
+        },
+        {
+          "name": "LIMIT BUY by quantity",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{orderKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{tradableInstrumentId}},\n  \"side\": \"BUY\",\n  \"type\": \"LIMIT\",\n  \"quantity\": 1,\n  \"price\": 1.00\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "201 with a `LIMIT` order at its own price: `NEW` if the available cash covers it, otherwise `REJECTED`. A `NEW` `BUY` reserves cash until it is cancelled."
+          },
+          "response": []
+        },
+        {
+          "name": "LIMIT SELL by amount",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "pm.test('quantity is floor(10.50 / 2.00) = 5; the rest of the amount is unused', () => {",
+                  "  pm.expect(pm.response.json().quantity).to.eql(5);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{orderKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{tradableInstrumentId}},\n  \"side\": \"SELL\",\n  \"type\": \"LIMIT\",\n  \"amount\": 10.50,\n  \"price\": 2.00\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "201 with a `LIMIT` `SELL` whose quantity comes from an amount: floor(amount / price). `NEW` if the available shares cover it, otherwise `REJECTED`. A `NEW` `SELL` reserves shares until it is cancelled."
+          },
+          "response": []
+        },
+        {
+          "name": "Missing Idempotency-Key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400 validation-failed on Idempotency-Key', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('validation-failed');",
+                  "  pm.expect(body.errors.map((error) => error.path)).to.include('Idempotency-Key');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{tradableInstrumentId}},\n  \"side\": \"BUY\",\n  \"type\": \"MARKET\",\n  \"quantity\": 1\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "400 `validation-failed`: the `Idempotency-Key` header is required."
+          },
+          "response": []
+        },
+        {
+          "name": "Invalid body: unknown field",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400 validation-failed on body', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('validation-failed');",
+                  "  pm.expect(body.errors.map((error) => error.path)).to.include('body');",
+                  "});",
+                  "",
+                  "pm.test('the unknown field is not echoed', () => {",
+                  "  pm.expect(pm.response.text()).to.not.include('nickname');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{orderKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{tradableInstrumentId}},\n  \"side\": \"BUY\",\n  \"type\": \"MARKET\",\n  \"quantity\": 1,\n  \"nickname\": \"my order\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "400 `validation-failed`: unknown fields are refused, with one error on `body` that never names them."
+          },
+          "response": []
+        },
+        {
+          "name": "Unsupported media type",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 415 unsupported-media-type', () => {",
+                  "  pm.response.to.have.status(415);",
+                  "  pm.expect(pm.response.json().code).to.eql('unsupported-media-type');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "text/plain" },
+              { "key": "Idempotency-Key", "value": "{{orderKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{tradableInstrumentId}},\n  \"side\": \"BUY\",\n  \"type\": \"MARKET\",\n  \"quantity\": 1\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "415 `unsupported-media-type`: the body must be sent as `application/json`."
+          },
+          "response": []
+        },
+        {
+          "name": "Unknown user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 404 user-not-found', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('user-not-found');",
+                  "  pm.expect(body.detail).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{orderKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{tradableInstrumentId}},\n  \"side\": \"BUY\",\n  \"type\": \"MARKET\",\n  \"quantity\": 1\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{nonExistingUserId}}",
+                  "description": "A valid identifier with no user."
+                }
+              ]
+            },
+            "description": "404 `user-not-found`: the identifier is valid but no user has it."
+          },
+          "response": []
+        },
+        {
+          "name": "Unknown instrument",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 404 instrument-not-found', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('instrument-not-found');",
+                  "  pm.expect(body.detail).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{orderKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{nonExistingInstrumentId}},\n  \"side\": \"BUY\",\n  \"type\": \"MARKET\",\n  \"quantity\": 1\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "404 `instrument-not-found`: the identifier is valid but no instrument has it."
+          },
+          "response": []
+        },
+        {
+          "name": "Cash instrument",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 422 cash-instrument-not-tradable', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('cash-instrument-not-tradable');",
+                  "  pm.expect(body.detail).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{orderKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{cashInstrumentId}},\n  \"side\": \"BUY\",\n  \"type\": \"LIMIT\",\n  \"quantity\": 1,\n  \"price\": 1.00\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "422 `cash-instrument-not-tradable`: the instrument whose type is `MONEDA` cannot be traded."
+          },
+          "response": []
+        },
+        {
+          "name": "Amount that yields 0 shares",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 422 zero-quantity', () => {",
+                  "  pm.response.to.have.status(422);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('zero-quantity');",
+                  "  pm.expect(body.detail).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{orderKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{tradableInstrumentId}},\n  \"side\": \"BUY\",\n  \"type\": \"LIMIT\",\n  \"amount\": 0.50,\n  \"price\": 1.00\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "422 `zero-quantity`: floor(0.50 / 1.00) is 0 shares. Nothing is stored."
+          },
+          "response": []
+        }
+      ],
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// A new identity before every request of this folder: each send is a new order.",
+              "// Only the replay and the conflict reuse a key, through marketBuyKey.",
+              "pm.collectionVariables.set('orderKey', pm.variables.replaceIn('{{$guid}}'));"
+            ]
+          }
+        },
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "// Runs after every request of this folder: every 201 follows the order contract.",
+              "if (pm.response.code === 201) {",
+              "  const order = pm.response.json();",
+              "  const sent = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
+              "",
+              "  pm.test('the order follows the contract and echoes the request', () => {",
+              "    pm.expect(pm.response.headers.get('Content-Type')).to.include('application/json');",
+              "    pm.expect(order).to.have.all.keys(",
+              "      'id',",
+              "      'userId',",
+              "      'instrumentId',",
+              "      'side',",
+              "      'type',",
+              "      'status',",
+              "      'quantity',",
+              "      'price',",
+              "      'datetime',",
+              "    );",
+              "    pm.expect(Number.isInteger(order.id), 'id').to.be.true;",
+              "    pm.expect(order.userId).to.eql(Number(pm.variables.get('existingUserId')));",
+              "    pm.expect(order.instrumentId).to.eql(sent.instrumentId);",
+              "    pm.expect(order.side).to.eql(sent.side);",
+              "    pm.expect(order.type).to.eql(sent.type);",
+              "    // ISO 8601 in UTC; the value is the server time, never asserted.",
+              "    pm.expect(order.datetime).to.match(/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$/);",
+              "  });",
+              "",
+              "  pm.test('the status is compatible with the order type', () => {",
+              "    const allowed = order.type === 'MARKET' ? ['FILLED', 'REJECTED'] : ['NEW', 'REJECTED'];",
+              "    pm.expect(allowed).to.include(order.status);",
+              "  });",
+              "",
+              "  pm.test('the price and the quantity follow the request', () => {",
+              "    pm.expect(order.price).to.be.a('number').that.is.above(0);",
+              "    if (sent.type === 'LIMIT') {",
+              "      pm.expect(order.price, 'the limit price').to.eql(sent.price);",
+              "    }",
+              "    if (sent.quantity !== undefined) {",
+              "      pm.expect(order.quantity, 'the given quantity').to.eql(sent.quantity);",
+              "    } else {",
+              "      // floor(amount / execution price), computed in cents.",
+              "      const expected = Math.floor(Math.round(sent.amount * 100) / Math.round(order.price * 100));",
+              "      pm.expect(order.quantity, 'the quantity from the amount').to.eql(expected);",
+              "    }",
+              "  });",
+              "}"
+            ]
+          }
         }
       ]
     }

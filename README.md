@@ -190,12 +190,28 @@ The [`postman/`](postman/) directory has a Postman collection for manual checks 
 | `nonExistingUserId` | `999999` | A valid identifier with no user |
 | `matchingSearchText` | `ar` | ASCII text found in at least one instrument of the seed other than the cash instrument |
 | `nonMatchingSearchText` | `zzzzzz` | Text found in no instrument |
+| `tradableInstrumentId` | `47` | An instrument of the seed with a latest price, held by `existingUserId` |
+| `cashInstrumentId` | `66` | The cash instrument of the seed (type `MONEDA`) |
+| `nonExistingInstrumentId` | `999999` | A valid identifier with no instrument |
 
-The tests check status codes, response structure and Problem Details. They assert no financial values, which depend on the data in the database. The search tests also check the search rules: no cash instrument, `id` order, and the text in each result's ticker or name, checked only for ASCII text.
+The tests check status codes, response structure and Problem Details. They assert no financial values that depend on the data in the database: balances, market prices, or statuses that depend on them. The search tests also check the search rules: no cash instrument, `id` order, and the text in each result's ticker or name, checked only for ASCII text.
+
+**The Submit Order folder changes data:** every run stores four orders and their identities for `existingUserId`, and changes that user's portfolio. Use it against a local database only.
+- Its order tests check:
+  - the response contract;
+  - the request echoed;
+  - a status compatible with the type: `FILLED` or `REJECTED` for `MARKET`, `NEW` or `REJECTED` for `LIMIT`;
+  - the quantity given or computed from the amount;
+  - the limit price.
+
+  An order may be `REJECTED` once the user's balances run low; that is an outcome, not a failure.
+- Every request gets a new `Idempotency-Key`, so the folder can run again without conflicts.
+- Only the replay and the conflict reuse the key of "MARKET BUY by quantity", which must run first.
 
 The collection was verified manually in Postman, not with Newman, using the `Local` environment against the local API seeded with `database/database.sql`:
 - 2026-12-08, the Portfolio folder: 4 requests, 12 tests passed.
 - 2026-12-09, the whole collection with the Collection Runner: 8 requests, 25 tests passed (Portfolio 12, Search 13), none failed or skipped.
+- 2026-12-10, the whole collection with the Collection Runner, twice in a row. Each run sent 21 requests and passed 65 tests (Portfolio 12, Search 13, Submit Order 40); none failed or skipped, and there were no errors. The second run confirmed that the folder runs again without idempotency conflicts. The API ran on a disposable Docker Compose stack with a new database seeded from `database/database.sql` and migrated to the latest migration; the stack was removed afterwards.
 
 ## Configuration
 
