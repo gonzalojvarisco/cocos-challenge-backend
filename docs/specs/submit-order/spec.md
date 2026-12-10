@@ -1,6 +1,6 @@
 # Submit Order — Specification
 
-- **Status:** Approved (2026-12-09). Specify and Clarify completed; Q1, Q3 and Q20 to Q23 resolved (section 12). Plan approved (2026-12-09, [plan.md](plan.md)). Implemented (units 1–9; [implementation.md](implementation.md)); Verify pending, the feature is not closed.
+- **Status:** Completed (2026-12-10). Approved (2026-12-09); Specify and Clarify completed; Q1, Q3 and Q20 to Q23 resolved (section 12). Plan approved (2026-12-09, [plan.md](plan.md)). Implemented in units 1–9 and documented in unit 10 ([implementation.md](implementation.md)); Verify completed ([submit-order-review.md](../../audits/submit-order-review.md)), with SO-01 to SO-03 resolved (`65ae0f4`) and SO-04 deferred to Phase 3 within PF-02; Postman `Submit Order` folder run against the local API (README, "Postman collection").
 - **Feature:** submit a buy or sell order to the market.
 - **Requirements:** FR-3.1 to FR-3.9, NFR-1 to NFR-4, NFR-6, NFR-9, NFR-10 ([requirements.md](../../requirements.md)).
 - **Invariants:** INV-O1 to INV-O6, INV-B1 to INV-B6, INV-M1 to INV-M4, INV-A1 to INV-A3, INV-I1 to INV-I4, INV-N1 to INV-N4 ([domain/invariants.md](../../domain/invariants.md)).

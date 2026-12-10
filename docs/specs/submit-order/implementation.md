@@ -1,6 +1,9 @@
 # Submit Order — Implementation record
 
-- **Status:** Implement completed: units 1–9 committed, unit 10 (this consolidation) pending its commit. The feature is **not closed**: Verify (`/engineering-review submit-order`), the Postman folder and its run are pending (plan, section 12).
+- **Status:** Completed (2026-12-10).
+  - **Implement:** units 1–9 (`a67756b` to `c889276`) and this consolidation, unit 10 (`c745815`).
+  - **Verify:** the review [submit-order-review.md](../../audits/submit-order-review.md) (`6a875a3`), with SO-01 to SO-03 resolved (`65ae0f4`) and SO-04 deferred to Phase 3 within PF-02; the Postman `Submit Order` folder (`a0b7bd1`).
+  - **Final results:** `npm run verify` passed with 1271 tests after the review corrections. Two Collection Runner runs of the whole collection passed 65/65 tests each (README, "Postman collection").
 - **Scope:** what was built, the approved deviations from the [plan](plan.md), the verifications V1–V9, the findings raised and resolved during Implement, the tests, mutations and stability runs, and the limitations. The plan keeps the decisions as approved; its section 17 lists the deviations. Rules are referenced by id, not restated.
 
 **Identifiers.** Each mutation keeps the id it had in its unit. Ids that would collide across units carry the unit: Unit 1 `S1`–`S16`, Unit 3 `L1`–`L19`, Unit 4 `R1`–`R14`, Unit 5 `S1`–`S15`, `U6-01`–`U6-21`, `U7-01`–`U7-30`, `U8-M01`–`U8-M41`, and the plan's `M1`–`M19` (with `M8b`) in Unit 9. Findings raised during Implement are `U3-01`, `U3-02`, `U5-01`, `U5-02`, `U8-F01`, `U9-F01` and `U9-F02`. Several unit mutations realize the same plan mutation at another level (for example `M3` as Unit 4 `R1` and as Unit 9 `M3`); they are counted per unit, never summed into one total.
@@ -221,6 +224,11 @@ All against PostgreSQL 18 over HTTP. The tests accept any outcome equal to some 
 
 ## 8. Pending
 
-- **Verify:** `/engineering-review submit-order`, then the Postman "Submit Order" folder and its run against the local API (plan, section 10; CLAUDE.md).
-- **Phase 3:** the `marketdata.close` constraint (D38, PF-01); mapping instrument-search pool waits to `503`; `statement_timeout`; the Neon migration and inspection (ADR 0003).
+- **Verify:** completed (see the status above).
+- **Phase 3:**
+  - the `marketdata.close` constraint (D38, PF-01), when the SO-02 test is reevaluated;
+  - PF-02, which also covers the order responses (SO-04);
+  - mapping instrument-search pool waits to `503`;
+  - `statement_timeout`;
+  - the Neon migration and inspection (ADR 0003).
 - **Cancel Order:** CS-04, CS-05, CS-13 and CS-16; VAL-01 for its endpoint; whether an `Order` entity is needed.

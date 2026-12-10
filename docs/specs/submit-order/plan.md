@@ -1,6 +1,6 @@
 # Submit Order — Technical plan
 
-- **Status:** Approved (2026-12-09), including T1–T17 and the precisions approved in two review rounds (transaction lifecycle, referential integrity of `order_submissions`, result validation, HTTP validation, testing and mutations). Implemented in units 1–9 (`a67756b` to `c889276`); the deviations approved during Implement are in section 17, and the evidence in [implementation.md](implementation.md). Next step: Verify (section 12). The feature is not closed.
+- **Status:** Completed (2026-12-10). Approved (2026-12-09), including T1–T17 and the precisions approved in two review rounds (transaction lifecycle, referential integrity of `order_submissions`, result validation, HTTP validation, testing and mutations). Implemented in units 1–9 (`a67756b` to `c889276`) and documented in unit 10 (`c745815`); the deviations approved during Implement are in section 17, and the evidence in [implementation.md](implementation.md). Verify completed ([submit-order-review.md](../../audits/submit-order-review.md)), with SO-01 to SO-03 resolved (`65ae0f4`) and SO-04 deferred to Phase 3 within PF-02; Postman `Submit Order` folder run against the local API (README, "Postman collection").
 - **Baseline:** commit `6a6e0ac`; [spec.md](spec.md) (Approved).
 - **Scope:** how the approved specification is built. Rules are referenced by id (`D#`, `A#`, `INV-*`, `CS-*`, `AC-*`) and not restated.
 

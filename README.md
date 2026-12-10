@@ -2,7 +2,7 @@
 
 REST API for the Cocos backend challenge: portfolio, asset search, and order submission and cancellation.
 
-> **Status:** in development. The portfolio and asset search endpoints are available and verified. Order submission is implemented and pending its review (Verify step); order cancellation is not implemented yet. Errors use the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details format.
+> **Status:** in development. The portfolio, asset search and order submission endpoints are available and verified; order cancellation is not implemented yet. Errors use the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details format.
 
 ## Prerequisites
 

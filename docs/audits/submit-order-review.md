@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-09
 - **Reviewed state:** `main` at `648278a`, with a clean working tree. Submit Order commits: `6dbd460`, `7e44354` (plan), `a67756b`, `6c14338`, `9809c4c`, `295077f`, `0f47bb1`, `9036c10`, `0be5e14`, `ac93a3d`, `c889276` (units 1–9), `c745815`, `648278a` (unit 10).
-- **Status:** Report approved. No blocking findings. SO-01, SO-02 and SO-03 resolved during Verify, with tests only; SO-04 deferred to Phase 3 with PF-02. No confirmed defect in production code.
+- **Status:** Report approved. No blocking findings. SO-01, SO-02 and SO-03 resolved during Verify, with tests only (`65ae0f4`); SO-04 deferred to Phase 3 with PF-02. No confirmed defect in production code. Update of 2026-12-10: the Postman folder ran (`a0b7bd1`), and the feature is closed.
 
 This document is the single source of the review's findings. Other documents point here instead of repeating them. A finding's status is updated here when it is resolved.
 
@@ -26,9 +26,9 @@ Severity scale: Critical, High, Medium, Low, Informational.
 
 | Id | Title | Category | Severity | Resolution | Status |
 |---|---|---|---|---|---|
-| SO-01 | No test asserts that `503` responses carry no `Retry-After` | Testing | Low | During Verify: tests only | Resolved |
-| SO-02 | No regression test for a MARKET order whose latest `close` is `NaN` | Testing | Low | During Verify: tests only, linked to PF-01 (`marketdata.close`); reevaluated when the Phase 3 constraint is added | Resolved |
-| SO-03 | Some acceptance criteria ids are missing from the test names | Testing, traceability | Informational | During Verify: test titles only | Resolved |
+| SO-01 | No test asserts that `503` responses carry no `Retry-After` | Testing | Low | During Verify: tests only | Resolved in `65ae0f4` |
+| SO-02 | No regression test for a MARKET order whose latest `close` is `NaN` | Testing | Low | During Verify: tests only, linked to PF-01 (`marketdata.close`); reevaluated when the Phase 3 constraint is added | Resolved in `65ae0f4` |
+| SO-03 | Some acceptance criteria ids are missing from the test names | Testing, traceability | Informational | During Verify: test titles only | Resolved in `65ae0f4` |
 | SO-04 | The scope of PF-02 now includes the order responses | Security (OWASP API8) | Informational | Phase 3, as an extension of PF-02 | Deferred |
 
 ### SO-01 — No test asserts the absence of `Retry-After`
@@ -149,7 +149,7 @@ Tracked in [foundation-review.md](foundation-review.md) and [portfolio-review.md
 ## Limitations
 
 - **Neon:** not exercised; the transaction lifecycle against its pooler is not verified (Phase 3).
-- **Postman:** the "Submit Order" folder and its run against the local API are still pending; they are required before the feature closes.
+- **Postman:** the "Submit Order" folder was added and run after the review (`a0b7bd1`): two Collection Runner runs of the whole collection, 65/65 tests each, against a disposable local stack (README, "Postman collection"). It does not exercise `503` or `500`.
 - **Accepted risks and Phase 3 items, unchanged:**
   - instrument search under pool exhaustion (`500`, not `503`);
   - pool timeouts are logged without a code;
@@ -161,5 +161,4 @@ Tracked in [foundation-review.md](foundation-review.md) and [portfolio-review.md
 
 ## Pending
 
-- The Postman "Submit Order" folder and its run against the local API (README), with its own approval.
-- The close of Submit Order.
+- None for this review. SO-04 stays deferred to Phase 3 within PF-02, and the SO-02 test is reevaluated with the `marketdata.close` constraint (PF-01).
