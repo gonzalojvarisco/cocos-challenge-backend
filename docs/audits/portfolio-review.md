@@ -27,7 +27,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 | Id | Title | Category | Severity | Resolution | Status |
 |---|---|---|---|---|---|
 | PF-01 | `CHECK (price > 0)` admits `NaN`; such an order makes the user's portfolio fail with 500 permanently | Persistence, data integrity | Low | Order submission: its migrations, with TEST-02 and the update of ADR 0006. The `marketdata.close` constraint: Phase 3, with D38 | `orders.price`: resolved in `6c14338`. `marketdata.close`: deferred |
-| PF-02 | Responses with financial data carry no `Cache-Control`, and carry a weak `ETag` | Security (OWASP API8) | Low | Phase 3, as a cross-cutting HTTP security decision | Deferred |
+| PF-02 | Responses with financial data carry no `Cache-Control`, and carry a weak `ETag` | Security (OWASP API8) | Low | Phase 3, as a cross-cutting HTTP security decision; its scope includes the order responses (SO-04) | Deferred |
 | PF-03 | Stale status lines in the spec and the plan | Documentation | Low | Close of the portfolio feature | Resolved |
 | PF-04 | The functional test of AC-PF-27 reaches the 500 through `cashBalance`, not `marketValue` | Testing | Informational | Close of the portfolio feature: test names or comments only | Resolved |
 | PF-05 | Residual risk in the price lookup of `GetPortfolio` | Code | Informational | None | Accepted |
@@ -55,6 +55,7 @@ Severity scale: Critical, High, Medium, Low, Informational.
 - **Recommended correction:** a global middleware that sets `Cache-Control: no-store`, as OWASP recommends for sensitive responses, and a decision on whether to disable `etag`. It affects every endpoint and adds a header to the contracts, so it needs its own decision.
 - **Regression test:** a functional test that requires `Cache-Control: no-store`.
 - **Decision:** Deferred to Phase 3, as a cross-cutting HTTP security decision.
+- **Scope extended by the order submission review (2026-12-09, SO-04 in [submit-order-review.md](submit-order-review.md)):** the decision also covers the responses of `POST /users/{userId}/orders`. The `201` carries financial content (the submitted order); the `409`, `422` and `503` are Problem Details with static content and no financial values. A `503` was reproduced with a weak `ETag` and no `Cache-Control`; by inspection, the other responses carry them too.
 
 ### PF-03 — Stale status lines
 
