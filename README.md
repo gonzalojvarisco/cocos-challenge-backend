@@ -193,6 +193,8 @@ The [`postman/`](postman/) directory has a Postman collection for manual checks 
 | `tradableInstrumentId` | `47` | An instrument of the seed with a latest price, held by `existingUserId` |
 | `cashInstrumentId` | `66` | The cash instrument of the seed (type `MONEDA`) |
 | `nonExistingInstrumentId` | `999999` | A valid identifier with no instrument |
+| `otherExistingUserId` | `2` | A user of the seed other than `existingUserId` |
+| `nonExistingOrderId` | `999999` | A valid identifier with no order |
 
 The tests check status codes, response structure and Problem Details. They assert no financial values that depend on the data in the database: balances, market prices, or statuses that depend on them. The search tests also check the search rules: no cash instrument, `id` order, and the text in each result's ticker or name, checked only for ASCII text.
 
@@ -208,10 +210,23 @@ The tests check status codes, response structure and Problem Details. They asser
 - Every request gets a new `Idempotency-Key`, so the folder can run again without conflicts.
 - Only the replay and the conflict reuse the key of "MARKET BUY by quantity", which must run first.
 
+**The Cancel Order folder changes data too:** every run creates two orders for `existingUserId`, with their identities: a `NEW` `LIMIT` BUY of 1 at 0.01, which the folder then cancels, and a `MARKET` BUY of 1, `FILLED` or `REJECTED`.
+- Run it in order: the cancellations use the orders that the folder itself creates, never a fixed id.
+- Its tests check:
+  - the cancelled order against the order as created: only the status changes;
+  - a repeated cancellation, an order that is not `NEW`, an unknown order and an order of another user;
+  - a request with a body and an invalid `orderId`;
+  - the replay of the original submission after the cancellation, still `NEW`.
+- Every order gets a new `Idempotency-Key`, so the folder can run again without conflicts.
+
 The collection was verified manually in Postman, not with Newman, using the `Local` environment against the local API seeded with `database/database.sql`:
 - 2026-12-08, the Portfolio folder: 4 requests, 12 tests passed.
 - 2026-12-09, the whole collection with the Collection Runner: 8 requests, 25 tests passed (Portfolio 12, Search 13), none failed or skipped.
 - 2026-12-10, the whole collection with the Collection Runner, twice in a row. Each run sent 21 requests and passed 65 tests (Portfolio 12, Search 13, Submit Order 40); none failed or skipped, and there were no errors. The second run confirmed that the folder runs again without idempotency conflicts. The API ran on a disposable Docker Compose stack with a new database seeded from `database/database.sql` and migrated to the latest migration; the stack was removed afterwards.
+- 2026-12-10, after adding the Cancel Order folder: the whole collection with the Collection Runner, twice in a row. Each run covered the 31 requests of the collection and passed 92 tests (Portfolio 12, Search 13, Submit Order 40, Cancel Order 27); none failed or skipped, and there were no errors. The second run confirmed that the collection runs again without idempotency conflicts.
+  - The API ran on a disposable Docker Compose stack with a new database seeded from `database/database.sql` and migrated through migration 0005.
+  - Read-only queries afterwards found the expected 25 orders and 14 submission identities: the 11 orders of the seed with their original side, type and status, and 6 new orders per run plus 2 from a preliminary check. Each cancelled order is `CANCELLED` and its identity still records `NEW`. The second user of the seed has no orders or identities.
+  - The stack was removed afterwards.
 
 ## Configuration
 

@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "d0ded267-02d1-411a-92ee-7044c0b79bd8",
     "name": "Cocos Challenge",
-    "description": "Manual checks for the Cocos Challenge API. One folder per implemented feature; add a folder when a feature is completed. Use it with the `Local` environment (postman/Local.postman_environment.json).\n\nThe tests check status codes, response structure and Problem Details (RFC 9457). They never assert financial values that depend on the data in the database: balances, market prices or statuses that depend on them. The automated tests are in `test/`.\n\nThe Submit Order folder changes data: each run stores orders for `existingUserId`. Use it against a local database only.",
+    "description": "Manual checks for the Cocos Challenge API. One folder per implemented feature; add a folder when a feature is completed. Use it with the `Local` environment (postman/Local.postman_environment.json).\n\nThe tests check status codes, response structure and Problem Details (RFC 9457). They never assert financial values that depend on the data in the database: balances, market prices or statuses that depend on them. The automated tests are in `test/`.\n\nThe Submit Order and Cancel Order folders change data: each run stores orders for `existingUserId`. Use them against a local database only.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "item": [
@@ -1072,6 +1072,528 @@
               "}"
             ]
           }
+        }
+      ]
+    },
+    {
+      "name": "Cancel Order",
+      "description": "`POST /users/{userId}/orders/{orderId}/cancel`. Contract and rules: docs/specs/cancel-order/spec.md, sections 3 to 5.\n\n**These requests change data.** Every run creates two orders for `existingUserId` (a `NEW` `LIMIT` BUY, then cancelled, and a `MARKET` BUY) and their identities. Run the folder against a local database only.\n\n**Order.** Run the folder in order: the requests after \"Create a NEW order to cancel\" and \"Create an order that is not NEW\" use the order each one created (`cancelOrderId`, `terminalOrderId`). Every run creates new orders with new `Idempotency-Key` values, so the folder can run again without conflicts.\n\n**Tests.** The cancellation is checked against the order as created: only the status changes. Concurrency, atomicity and transactional failures are covered by the automated tests in `test/functional/orders`, not here.",
+      "item": [
+        {
+          "name": "Create a NEW order to cancel",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// A new identity on every run: a new order, whose key is kept for the replay below.",
+                  "pm.collectionVariables.set('cancelOrderKey', pm.variables.replaceIn('{{$guid}}'));",
+                  "// Nothing from an earlier run is reused if this request fails.",
+                  "pm.collectionVariables.unset('cancelOrderId');",
+                  "pm.collectionVariables.unset('cancelOrderResponse');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "pm.test('the order is NEW', () => {",
+                  "  pm.expect(pm.response.json().status, 'a LIMIT BUY of 1 at 0.01 needs 0.01 of available cash').to.eql('NEW');",
+                  "});",
+                  "",
+                  "// Kept for the cancellations and the replay below.",
+                  "if (pm.response.code === 201 && pm.response.json().status === 'NEW') {",
+                  "  pm.collectionVariables.set('cancelOrderId', String(pm.response.json().id));",
+                  "  pm.collectionVariables.set('cancelOrderResponse', pm.response.text());",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{cancelOrderKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{tradableInstrumentId}},\n  \"side\": \"BUY\",\n  \"type\": \"LIMIT\",\n  \"quantity\": 1,\n  \"price\": 0.01\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "201 with a `NEW` `LIMIT` BUY of 1 at 0.01, created through the API with a new `Idempotency-Key`, so the folder never depends on an order id, a market price or a fixed balance. It needs only 0.01 of available cash. Its id, key and response are kept for the requests below."
+          },
+          "response": []
+        },
+        {
+          "name": "Order of another user",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const created = pm.collectionVariables.get('cancelOrderResponse');",
+                  "",
+                  "pm.test('the order to cancel was created first', () => {",
+                  "  pm.expect(created, \"send 'Create a NEW order to cancel' first\").to.be.a('string');",
+                  "});",
+                  "",
+                  "pm.test('status is 404 order-not-found', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('order-not-found');",
+                  "  pm.expect(body.detail).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders/:orderId/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders", ":orderId", "cancel"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{otherExistingUserId}}",
+                  "description": "Another user in the database."
+                },
+                {
+                  "key": "orderId",
+                  "value": "{{cancelOrderId}}",
+                  "description": "The order created by \"Create a NEW order to cancel\"."
+                }
+              ]
+            },
+            "description": "404 `order-not-found`: the order exists, but not for this user, and it is answered as an unknown order (D46). The order stays `NEW`: the next request cancels it."
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel a NEW order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const created = pm.collectionVariables.get('cancelOrderResponse');",
+                  "",
+                  "pm.test('the order to cancel was created first', () => {",
+                  "  pm.expect(created, \"send 'Create a NEW order to cancel' first\").to.be.a('string');",
+                  "});",
+                  "",
+                  "pm.test('status is 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('the cancelled order follows the contract', () => {",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('application/json');",
+                  "  const order = pm.response.json();",
+                  "  pm.expect(order).to.have.all.keys(",
+                  "    'id',",
+                  "    'userId',",
+                  "    'instrumentId',",
+                  "    'side',",
+                  "    'type',",
+                  "    'status',",
+                  "    'quantity',",
+                  "    'price',",
+                  "    'datetime',",
+                  "  );",
+                  "  pm.expect(order.status).to.eql('CANCELLED');",
+                  "});",
+                  "",
+                  "pm.test('only the status changes: every other attribute is the created one', () => {",
+                  "  const order = pm.response.json();",
+                  "  const original = JSON.parse(created);",
+                  "  for (const field of ['id', 'userId', 'instrumentId', 'side', 'type', 'quantity', 'price', 'datetime']) {",
+                  "    pm.expect(order[field], field).to.eql(original[field]);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders/:orderId/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders", ":orderId", "cancel"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                },
+                {
+                  "key": "orderId",
+                  "value": "{{cancelOrderId}}",
+                  "description": "The order created by \"Create a NEW order to cancel\"."
+                }
+              ]
+            },
+            "description": "200 with the cancelled order: status `CANCELLED`, and every other attribute, `datetime` included, as created. No body is sent. The reservation is released: the next portfolio read reflects it."
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel it again",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const created = pm.collectionVariables.get('cancelOrderResponse');",
+                  "",
+                  "pm.test('the order to cancel was created first', () => {",
+                  "  pm.expect(created, \"send 'Create a NEW order to cancel' first\").to.be.a('string');",
+                  "});",
+                  "",
+                  "pm.test('status is 409 order-already-cancelled', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('order-already-cancelled');",
+                  "  pm.expect(body.detail).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders/:orderId/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders", ":orderId", "cancel"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                },
+                {
+                  "key": "orderId",
+                  "value": "{{cancelOrderId}}",
+                  "description": "The order created by \"Create a NEW order to cancel\"."
+                }
+              ]
+            },
+            "description": "409 `order-already-cancelled`: a repeated cancellation is resolved by the order's state (D47). Nothing changes, and the reservation was released once."
+          },
+          "response": []
+        },
+        {
+          "name": "Replay the original submission",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const created = pm.collectionVariables.get('cancelOrderResponse');",
+                  "",
+                  "pm.test('the order to cancel was created first', () => {",
+                  "  pm.expect(created, \"send 'Create a NEW order to cancel' first\").to.be.a('string');",
+                  "});",
+                  "",
+                  "pm.test('status is 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "pm.test('the replay returns the original order, status NEW', () => {",
+                  "  const order = pm.response.json();",
+                  "  pm.expect(order).to.eql(JSON.parse(created));",
+                  "  pm.expect(order.status).to.eql('NEW');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{cancelOrderKey}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{tradableInstrumentId}},\n  \"side\": \"BUY\",\n  \"type\": \"LIMIT\",\n  \"quantity\": 1,\n  \"price\": 0.01\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "The key and body of \"Create a NEW order to cancel\", after its cancellation: `201` with the original response, status `NEW` included (D41, ADR 0007). The cancellation does not change the submission identity, and no order is stored."
+          },
+          "response": []
+        },
+        {
+          "name": "Create an order that is not NEW",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Nothing from an earlier run is reused if this request fails.",
+                  "pm.collectionVariables.unset('terminalOrderId');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "});",
+                  "",
+                  "pm.test('the order is FILLED or REJECTED: either way, not cancellable', () => {",
+                  "  pm.expect(['FILLED', 'REJECTED']).to.include(pm.response.json().status);",
+                  "});",
+                  "",
+                  "// Kept for the next request.",
+                  "if (pm.response.code === 201) {",
+                  "  pm.collectionVariables.set('terminalOrderId', String(pm.response.json().id));",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "{{$guid}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instrumentId\": {{tradableInstrumentId}},\n  \"side\": \"BUY\",\n  \"type\": \"MARKET\",\n  \"quantity\": 1\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                }
+              ]
+            },
+            "description": "201 with a `MARKET` BUY of 1, with a new `Idempotency-Key`: `FILLED` if the available cash covers it, otherwise `REJECTED`. Both are terminal, so the next request does not depend on the balance."
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel an order that is not NEW",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('the order was created first', () => {",
+                  "  pm.expect(pm.collectionVariables.get('terminalOrderId'), \"send 'Create an order that is not NEW' first\").to.be.a('string');",
+                  "});",
+                  "",
+                  "pm.test('status is 409 order-not-cancellable', () => {",
+                  "  pm.response.to.have.status(409);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('order-not-cancellable');",
+                  "  pm.expect(body.detail).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders/:orderId/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders", ":orderId", "cancel"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                },
+                {
+                  "key": "orderId",
+                  "value": "{{terminalOrderId}}",
+                  "description": "The order created by \"Create an order that is not NEW\"."
+                }
+              ]
+            },
+            "description": "409 `order-not-cancellable`: only `NEW` orders can be cancelled. The order is unchanged."
+          },
+          "response": []
+        },
+        {
+          "name": "Unknown order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 404 order-not-found', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('order-not-found');",
+                  "  pm.expect(body.detail).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders/:orderId/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders", ":orderId", "cancel"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                },
+                {
+                  "key": "orderId",
+                  "value": "{{nonExistingOrderId}}",
+                  "description": "A valid identifier with no order."
+                }
+              ]
+            },
+            "description": "404 `order-not-found`: the identifier is valid but no order has it."
+          },
+          "response": []
+        },
+        {
+          "name": "Invalid request: body sent",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400 validation-failed on body', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('validation-failed');",
+                  "  pm.expect(body.errors.map((error) => error.path)).to.eql(['body']);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders/:orderId/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders", ":orderId", "cancel"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                },
+                {
+                  "key": "orderId",
+                  "value": "{{nonExistingOrderId}}",
+                  "description": "Any valid identifier: the body is refused before the order is looked up."
+                }
+              ]
+            },
+            "description": "400 `validation-failed` on `body`: the request takes no body, and any content, even `{}`, is refused. Only no body, or `Content-Length: 0`, is accepted."
+          },
+          "response": []
+        },
+        {
+          "name": "Invalid orderId",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status is 400 validation-failed on orderId', () => {",
+                  "  pm.response.to.have.status(400);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.code).to.eql('validation-failed');",
+                  "  pm.expect(body.errors.map((error) => error.path)).to.eql(['orderId']);",
+                  "});",
+                  "",
+                  "pm.test('the input is not echoed', () => {",
+                  "  pm.expect(pm.response.text()).to.not.include('abc');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/users/:userId/orders/:orderId/cancel",
+              "host": ["{{baseUrl}}"],
+              "path": ["users", ":userId", "orders", ":orderId", "cancel"],
+              "variable": [
+                {
+                  "key": "userId",
+                  "value": "{{existingUserId}}",
+                  "description": "A user in the database."
+                },
+                { "key": "orderId", "value": "abc" }
+              ]
+            },
+            "description": "400 `validation-failed`: `orderId` must be an integer in canonical decimal. The error names the parameter and never echoes the input."
+          },
+          "response": []
         }
       ]
     }
