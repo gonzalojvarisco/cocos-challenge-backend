@@ -56,3 +56,11 @@ The decision is unchanged; this note records how its rule "never logged" is enfo
 - Errors are serialized with an allowlist: type, identifier-shaped `code` and `constraint`, stack frames and the `cause` chain. Messages are dropped, except those of `ApplicationError`, which must be static. SQL, query parameters, database details and any other property are dropped too.
 - A logger hook gives a fixed message to calls that pass an error without one, because pino would otherwise use the error message.
 - Errors are logged under the `err` key.
+
+## Update (Phase 3, 2026-12-10): aborted requests
+
+The decision is unchanged; this update records how its line per request covers a request whose connection closes before the response is finished (finding ERR-02 in [the Foundation review](../audits/foundation-review.md); [hardening plan](../specs/hardening/plan.md), unit H1):
+- The middleware writes exactly one line per request, whichever of the response's `'finish'` and `'close'` events come.
+- `request completed`, with the status and the error code, once the response is finished.
+- `request aborted`, with the request id, method, route pattern and duration but **no status and no error code**, when the connection closes first: the status set by the application may never have reached the client.
+- A disconnection only changes the log. The work in progress is not cancelled, and a transaction already running ends as it would have.

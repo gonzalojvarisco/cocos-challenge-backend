@@ -200,7 +200,7 @@ ADR 0002 (Accepted). In short:
 ADR 0008 (Accepted). In short:
 - **Library:** `pino`, writing JSON to stdout.
 - **Request id:** from `X-Request-Id`, or generated.
-- **Per request:** one log line with method, route pattern, status, duration and error code.
+- **Per request:** one log line with method, route pattern, status, duration and error code. A request whose connection closes before the response is finished is logged once as `request aborted`, with no status (ERR-02).
 - **Unexpected errors:** logged with their stack frames, through an allowlist serializer that drops messages, SQL and query parameters (ADR 0008, implementation note).
 - **Never logged:** bodies, query strings, financial data (amounts, prices, quantities, balances, positions, returns) and personal data.
 

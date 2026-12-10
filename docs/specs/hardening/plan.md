@@ -310,6 +310,60 @@ Its report follows the skill: it is approved before its findings are recorded in
 
 Filled in per unit and step, with its evidence.
 
+### H1 — HTTP responses (2026-12-10)
+
+**Implementation:**
+- `src/http/middlewares/no-store.ts`: sets `Cache-Control: no-store`. It is registered in `createApp` after `requestContext` and before `express.json`.
+- `src/http/app.ts`: `app.set('etag', false)`.
+- `src/http/middlewares/request-context.ts`: one line per request, from `'finish'` or `'close'`, whichever comes first, behind a once-guard.
+  - `request completed` carries the status and the error code, as before.
+  - `request aborted` carries the request id, method, route pattern and duration, with no status and no error code.
+  - Nothing reacts to the disconnection: no transaction or business logic is cancelled.
+- `postman/Cocos Challenge.postman_collection.json`: the test `response is not cacheable (PF-02)`, added at the end of the existing script of one request per folder: "Get the portfolio of an existing user", "Search with matches", "MARKET BUY by quantity" and "Cancel a NEW order". It checks `Cache-Control: no-store` and that there is no `ETag`.
+- **Documentation:**
+  - ADR 0008, update on aborted requests;
+  - architecture.md, sections 8 (caching) and 9 (logging);
+  - PF-02 in portfolio-review.md, SO-04 in submit-order-review.md and ERR-02 in foundation-review.md, marked resolved by this unit.
+
+**Tests added (21):**
+- **`test/functional/http/response-caching.test.ts` (18):**
+  - every kind of response, through a test-only router: `200` and `201` from a route; `400 validation-failed`; `400 malformed-json`, `413` and `415` from the JSON parser; `400 malformed-url` from the router; `404 route-not-found`; `422`, `404`, `409` and `503` from application errors; `500` thrown synchronously and asynchronously;
+  - a request with an entity tag in `If-None-Match` gets the full `200`;
+  - the four endpoints on the real composition root and PostgreSQL: the portfolio (`200`, `404`), search (`200`, `400`), order submission (`201`, `400`) and cancellation (`200`, `409`).
+- **`test/functional/http/request-logging.test.ts` (3):**
+  - **a request held at a `Gate` whose client destroys the socket:** exactly one `request aborted` line, with the route pattern and with no status or error code. The handler's later response writes nothing more;
+  - **a request cut while its JSON body is read, before any route:** one `request aborted` line on `(unmatched)`, without the parser's `400`;
+  - **a finished response:** one `request completed` line, although its `'close'` follows its `'finish'`.
+  - The synchronization uses `Gate`, the response's own `'close'` and `waitForEntry`, with no sleeps. The logs never contain the email or the price used in the requests.
+
+**Postman:**
+- all 36 scripts of the collection compile, checked with `node:vm`;
+- a structural comparison with the previous file shows that only the four `exec` arrays changed, each keeping its earlier lines as they were;
+- `prettier --check` passes; JSON is not excluded.
+- The collection was not run: the full manual run is reserved for 3.4. A run is now expected to report 96 tests: the 92 before H1 plus these 4. Not verified yet.
+
+**Targeted mutations** were made on a disposable copy of the repository, with the two test files. The control run on that copy passed 27 of 27. A mutant counts as KILLED only on an assertion failure.
+
+| Mutant | Verdict | Failed tests |
+|---|---|---|
+| M1 no `noStore` middleware | KILLED | 18 |
+| M2 `noStore` after the JSON parser | KILLED | 3: the parser's `400`, `413` and `415` |
+| M3 `ETag` left enabled | KILLED | 18 |
+| M4 no `'close'` listener | KILLED | 2. The held-request test failed by an assertion. The body-cut test failed by the wait deadline of `waitForEntry`: that is not an independent detection by assertion |
+| M5 no once-guard | KILLED | 1: the finished-response test logs twice |
+| M6 status in the aborted line | KILLED | 2 |
+| M7 `'close'` treated as finished | KILLED | 2. As in M4: the held-request test failed by an assertion; the body-cut test failed by the wait deadline, not an independent detection by assertion |
+
+**Verification:**
+- **Tests:** `npm run verify` passed with exit code 0: typecheck, lint, `format:check`, tests and build.
+  - Before H1: 1438 tests in 72 files.
+  - After H1: 1459 tests in 73 files.
+- **Formatting:** Markdown files are excluded by `.prettierignore` (`*.md`), so Prettier verified nothing about the documentation; it was checked with `git diff --check` only.
+- **Discarded first run:** an earlier `verify` run failed at `eslint`, because of a temporary probe file briefly placed in the working tree. It was removed, and the run above was made on the final state.
+- **Disabling the `ETag` does not remove every `304`.** The behavior of `If-None-Match: *` is preserved: it still gets a `304` with no body for an existing resource, as RFC 9110, section 13.1.2, prescribes for `GET`. It carries `Cache-Control: no-store`, and nothing is cached. Requests conditional on an entity tag, and `If-Modified-Since`, get the full `200`.
+- **Scope of `Cache-Control: no-store`:** every response handled by Express. It does not cover responses generated by Node's HTTP parser before Express runs. **Limitation:** requests that Node's HTTP parser refuses (for example, a malformed request line) get Node's own `400`, with no `Cache-Control` and no access line. They carry no content.
+- **Commit:** recorded in H3, with the resolution hashes of PF-02, SO-04 and ERR-02.
+
 ## 10. Deviations approved during implementation
 
 None.
