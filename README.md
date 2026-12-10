@@ -2,7 +2,7 @@
 
 REST API for the Cocos backend challenge: portfolio, asset search, and order submission and cancellation.
 
-> **Status:** Phase 2 completed. The portfolio, asset search, order submission and order cancellation endpoints are implemented and verified. Phase 3 (Hardening & Delivery) is pending. Errors use the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details format.
+> **Status:** Phases 1 and 2 completed: the portfolio, asset search, order submission and order cancellation endpoints are implemented and verified. Phase 3 (Hardening & Delivery) is in progress: the hardening, the Neon migration and the final engineering review are completed; the final verification and the delivery are pending. Errors use the [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details format.
 
 ## Prerequisites
 
@@ -272,6 +272,15 @@ The PostgreSQL 18.7 database on Neon provided by the challenge was migrated on 2
 - **Connections:** two connection strings, kept only in `.env.neon`, which is never committed and is passed explicitly with `--env-file`.
   - `NEON_DATABASE_URL` is Neon's pooled connection, for the API.
   - `MIGRATION_DATABASE_URL` is a direct connection, for the migrator, backups and administrative inspections.
+  - **TLS:** both strings carry `sslmode=verify-full&channel_binding=require`. `pg` verifies the certificate and the host name, and does not use channel binding; libpq tools (`psql`, `pg_dump`) honor it, with a CA bundle given to them separately. Do not add `sslrootcert` to these strings: `pg` reads it as a file path (FV-02, [docs/audits/full-review.md](docs/audits/full-review.md)).
+- **API against Neon:** build the image with `docker compose build api`, then run it with the pooled connection, resolved inside the container so that it never appears on the command line:
+
+  ```sh
+  docker run --rm -p 127.0.0.1:3000:3000 --env-file .env.neon cocos-challenge-backend-api:latest \
+    sh -c 'DATABASE_URL="$NEON_DATABASE_URL" exec node --enable-source-maps dist/main.js'
+  ```
+
+  The local port must be free. If the Compose stack, or anything else, already uses port 3000, publish another one, for example `-p 127.0.0.1:3001:3000`. Order submission and cancellation then write to the Neon database.
 - **Migrator:** run outside Compose with its explicit command, `node --enable-source-maps dist/migrate.js`, and with `PGOPTIONS='-c lock_timeout=5s'`. The full command is in the evidence record.
 - **Before the migration:**
   - a read-only inspection;

@@ -93,7 +93,7 @@ Step 3.3 of the [hardening plan](../specs/hardening/plan.md), run at `84f130c`. 
 - **`pg` (the API and the migrator):**
   - `pg-connection-string` 2.14.1 treats `sslmode=require` as `verify-full`: the certificate and the host name are verified, over TLSv1.3;
   - it ignores `channel_binding`, and `enableChannelBinding` is not set, so authentication is SCRAM-SHA-256 without channel binding. Accepted, with no code change;
-  - `pg` warns that a future major version will give `require` the libpq meaning, with no certificate verification. An explicit `sslmode=verify-full` is re-evaluated in step 3.4.
+  - `pg` warns that a future major version will give `require` the libpq meaning, with no certificate verification. An explicit `sslmode=verify-full` is re-evaluated in step 3.4. **Update (step 3.4):** re-evaluated in the final review. Both connections now carry an explicit `sslmode=verify-full`, keeping `channel_binding=require`, verified read-only through each of them (FV-02, [full-review.md](full-review.md)).
 - **Server side:** `pg_stat_ssl` reports no TLS, because Neon terminates TLS in its proxy. The client-side checks above are the evidence.
 - **Startup parameters:**
   - `idle_in_transaction_session_timeout` is ignored (N4);
