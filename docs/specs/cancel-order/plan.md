@@ -368,6 +368,77 @@ M-CN-05 and M-CN-06 belong to Unit 2 (HTTP).
 
 **Portfolio and reserved shares:** the portfolio shows holdings, not reserved shares, so the release of a `SELL` is verified through the portfolio (unchanged holding and cash) and through a `MARKET` SELL of the whole holding, `REJECTED` before the cancellation and `FILLED` after it.
 
+### Unit 3 — concurrency and failures (2026-12-10)
+
+**Tests added:** 12. No production code changed.
+
+| File | Tests |
+|---|---|
+| `test/functional/orders/cancel-order-concurrency.test.ts` | 6: CS-04 and CS-13 in both orders, CS-05 forced and competing |
+| `test/functional/orders/cancel-order-failures.test.ts` | 6: CS-16 (two injection points), AC-CN-13, pool exhaustion, AC-CN-14 (a) and (b) |
+
+The synchronization is the one of order submission, reused unchanged: `Gate` in `beforeCommit`, `pausedBackend`, `observeWaitingOn` with `pg_blocking_pids`, `holdUserLock`, `controllableRunner`, `CommitAckProxy`. No fixed sleep; no lock-queue order is assumed; gates, lock holders, the proxy and its application are released in `finally`. What persisted is read from an independent connection and through the portfolio.
+
+**Concurrency:**
+- **Fixtures depend on the release.** CS-04: cash 1000 and a `NEW` `LIMIT` BUY of 10 at 100, submitted through the API, so available cash is 0; the competing BUY costs exactly 1000. CS-13: a holding of 10 and a `NEW` `LIMIT` SELL of 10, so available shares are 0, shown by a `MARKET` SELL of 1 `REJECTED` before the race; the competing `MARKET` SELL needs all 10.
+- **Forced order (CP-03).** The first request is paused before its `COMMIT` with the user's lock held; the second is observed waiting on exactly that backend (`blockers = [paused pid]`, the users-row lock query) before the release. The waits are asserted after the financial outcomes.
+
+| Scenario | Order | Outcome | Account after |
+|---|---|---|---|
+| CS-04 | Cancellation first | `200` `CANCELLED`; the BUY `201` `NEW` | Cash 1000, reserved 1000, available 0 |
+| CS-04 | Submission first | The BUY `201` `REJECTED`; `200` `CANCELLED` | Cash 1000, reserved 0, available 1000 |
+| CS-13 | Cancellation first | `200` `CANCELLED`; the SELL `201` `FILLED` (10 at 60) | Cash 600, no position |
+| CS-13 | Submission first | The SELL `201` `REJECTED`; `200` `CANCELLED` | Cash 0, holding 10; a `MARKET` SELL of 10 then `FILLED` |
+| CS-05 | Forced | The paused one `200`, the waiting one `409 order-already-cancelled` | Cash 1000, reserved 0, available 1000 |
+| CS-05 | Competing (both observed waiting on an independent holder) | Exactly one `200` and one `409 order-already-cancelled`, whichever went first | Same |
+
+In every case the stored statuses are checked by id, the counts of orders and of submission identities grow only by the competing submission (a cancellation writes no identity), and available cash and holdings are never negative. In CS-05 the order is the user's only trade row, `CANCELLED`, and its 1000 were released once: available cash equals the cash balance.
+
+**Failures and atomicity:**
+
+| Case | Injection | Client sees | Persisted, read independently | Retry |
+|---|---|---|---|---|
+| CS-16 | `repositories` hook: the real `UPDATE` runs (it returned the row `CANCELLED`), then a throw | `500 internal-error` | The order identical to the row read before (`NEW`), counts unchanged, 400 still reserved | `200`, cancelled once |
+| CS-16 | `beforeCommit` rejects, after the result check | `500 internal-error` | Same | `200` |
+| AC-CN-13 | An independent session holds the user's row; lock timeout 300 ms | `503 temporarily-unavailable`, no `Retry-After`; the log carries `55P03` | Same | `200` |
+| Pool exhaustion | Pool of 1, held by a paused cancellation of another user; acquisition timeout 300 ms | `503`, no `Retry-After` | The refused order unchanged; the holding one cancelled after its release | `200` |
+| AC-CN-14 (a) | `afterCommit` throws: committed, response lost | `500 internal-error` | Only the status changed to `CANCELLED`; reserved 0, available 1000 | `409 order-already-cancelled`; nothing changes |
+| AC-CN-14 (b) | `CommitAckProxy` withholds the confirmation of the real `COMMIT` | `500 internal-error`; the log carries `CommitOutcomeUnknownError` | Same as (a) | `409 order-already-cancelled` through the same proxied application |
+
+In (b) the proxy observed the server's confirmation (`CommandComplete` `COMMIT`, then `ReadyForQuery` with status `I`) and withheld exactly those two messages (`C`, `Z`): the server committed and the client never learned it.
+
+**Not repeated**, as section 6 says: connection reuse and discard, backend termination before the `COMMIT`, `asLockConflict`, the lifecycle phases and the error serializer.
+
+**Repeated runs:** the two files, 10 consecutive runs, each in its own Vitest process on PostgreSQL 18 (Testcontainers): 10 of 10 passed, 120 of 120 tests, 10 to 11 s per run.
+
+**Commands:** `npm run verify` passes (typecheck, lint, format, 72 test files with 1438 tests, build); `git diff --check` is clean, and the new files carry no trailing whitespace.
+
+**Mutations:** none added. The nine of section 6 and M-U1-DT were already killed in Units 1 and 2. Unit 3 tests the runner's behavior for this route, which order submission already verified with its own mutations, and no concrete risk called for a new one.
+
+### Consolidated result
+
+**Tests:** 167 added across the three units (66, 89, 12). The final run of `npm run verify` passes with 72 test files and 1438 tests.
+
+**Verify items (section 9):** V1, V2 and V3 verified in Unit 2; V4 verified in Unit 1.
+
+**Mutations:** 10 applied, 10 killed by assertions, none equivalent, none inconclusive in its final run.
+
+| # | Unit | Verdict |
+|---|---|---|
+| M-CN-01, M-CN-02, M-CN-03, M-CN-04, M-CN-07, M-CN-08 | 1 | Killed |
+| M-CN-09 | 1 | Inconclusive in its first run (the test helper threw a plain `Error`); killed after the helper asserted with `expect` |
+| M-U1-DT | 1 (review) | Killed |
+| M-CN-05, M-CN-06 | 2 | Killed; M-CN-06 showed the real incorrect behavior (bodies that cancel the order) |
+
+**Acceptance criteria:** AC-CN-01 to AC-CN-15 and CS-04, CS-05, CS-13 and CS-16 (AC-NF-06) are each covered by the tests named in the traceability table of section 6, all passing.
+
+**Changes beyond the plan, none a deviation:**
+- Unit 1: the `datetime` check in `toStoredOrder` and M-U1-DT, after the review of the unit.
+- Unit 2: `postCancel` and the framing rule of `rawRequest` in the test support.
+- Unit 3: a second CS-16 injection point (`beforeCommit`), the competing form of CS-05 alongside the forced one, and the `MARKET` SELL of 1 that shows available shares are 0 in the CS-13 fixture.
+
+**Limitations:** the lost-confirmation case relies on the test-only proxy (section 11). Postman, VAL-01 and the Engineering Review are pending, after this plan's units.
+
 ## 13. Deviations approved during Implement
 
 None.
